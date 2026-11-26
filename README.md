@@ -1,8 +1,16 @@
-# Bot Web — descarga automática de reportes (versión 4.2)
+# Bot Web — descarga automática de reportes (versión 4.3)
 
 El bot **abre una página web, repite los pasos que tú le enseñes y descarga el reporte**, sin
 que tengas que estar delante. Puedes verlo trabajar o dejarlo **oculto**, y programarlo para que
 se ejecute solo a una hora. Puedes tener **varios reportes** guardados y ejecutarlos juntos.
+
+**Novedades de la 4.3** (detalles en §31)
+
+* **El portal de pagos ya trae la lista «Localidad» sin mapear** (§31): al grabar el reporte de la consulta
+  «Comprobante Fiscal» nunca se toca esa lista (la página ya trae una localidad), así que en «📅 Programar…» no salía
+  **«Todas las opciones de «Localidad»»**. Ahora el bot reconoce ese portal y le pone la lista él solo: en cualquier
+  computadora, en cuanto se graba (o se importa) el reporte, y en los que ya estaban guardados al actualizar. Para
+  bajarlas todas basta con marcar esa casilla en «Programar…».
 
 **Novedades de la 4.2** (detalles en §30)
 
@@ -2313,3 +2321,31 @@ oculto). **Ninguna prueba sale a la red**, ni toca la base de datos real, el lla
 `python tests/rapidas.py` pasa en unos 3 minutos la mitad de las pruebas (las que no abren el navegador muchas veces),
 para comprobar enseguida un cambio pequeño. **Antes de subir un cambio hay que pasar siempre todas**
 (`python -m unittest discover -s tests`, unos 29 minutos, 876 pruebas en la 4.2).
+
+
+## 31. Novedades de la 4.3: el portal de pagos ya trae la lista «Localidad»
+
+En el portal de pagos, la consulta «Comprobante Fiscal» tiene arriba la lista **«Localidad»** (un comercio por
+línea). Al **grabar** el reporte casi nunca se toca: la página ya trae una localidad elegida. Por eso el reporte grabado
+no tenía el paso de la lista y en **«📅 Programar…» › «Qué baja»** salía *«Este reporte no tiene ninguna lista de
+opciones»* en vez de la casilla **«Todas las opciones de «Localidad»»**; y mapear la página no siempre la encontraba.
+
+Ahora Bot Web **reconoce ese portal** y, si el reporte llega a la consulta (escribe las fechas o pulsa PDF / Excel),
+le añade solo el paso **«Elegir … en «Localidad»»** justo antes de las fechas:
+
+* **sin opción elegida**: el paso se salta y la página deja la localidad que trae, como al grabar (el reporte hace lo
+  mismo que antes);
+* si al grabar sí se eligió una localidad en la lista, el paso elige esa (y esos clics grabados se desactivan: ya los
+  hace el paso nuevo);
+* en **«📅 Programar…»** aparece **«Todas las opciones de «Localidad»»**: márcala para bajar una por una (PDF y Excel
+  de cada localidad), sin mapear nada.
+
+Se hace **al guardar** un reporte (grabado, mapeado, importado o editado) y, **al actualizar**, con los que ya estaban
+guardados (una vez, con copia en «Más ▾ → Versiones anteriores del reporte»). Si no quieres el paso, **desactívalo**
+en el editor (si lo borras, se vuelve a poner al guardar).
+
+El portal se reconoce por la **huella** de su dirección (no va escrita en el programa: el repositorio es público).
+
+Pruebas: `tests/test_v43_sitios.py` (dónde va el paso, los clics grabados en la lista, otras páginas que no se tocan,
+al guardar, al importar y al actualizar, «Programar…» con la casilla, y la página de imitación con una localidad y con
+las cinco).

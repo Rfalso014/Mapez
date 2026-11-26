@@ -748,6 +748,11 @@ class Almacen:
         actualiza (y si cambió el nombre, lo renombra).  Devuelve el id."""
         nombre = validar_nombre(flujo.nombre)
         flujo.nombre = nombre
+        try:                                # v4.3: páginas conocidas (la lista «Localidad» del portal de pagos)
+            from . import sitios
+            sitios.completar(flujo)
+        except Exception:                   # noqa: BLE001 (nunca debe impedir guardar)
+            pass
         texto = flujo.a_json()
         ahora = _ahora()
         try:

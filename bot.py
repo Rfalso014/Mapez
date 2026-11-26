@@ -219,6 +219,11 @@ def migrar_reportes(almacen):
     except sqlite3.Error as e:
         mensajes.append("No se pudieron crear las páginas de los mapas guardados: %s" % e)
     mensajes += migrar_nombres_descarga(almacen)
+    try:                                            # v4.3: la lista «Localidad» del portal de pagos, sin mapear
+        from webbot import sitios
+        mensajes += sitios.completar_guardados(almacen)
+    except sqlite3.Error as e:
+        mensajes.append("No se pudieron completar los reportes de páginas conocidas: %s" % e)
     try:                                            # v3.6.1: los correos descartados por leer mal Outlook (una vez)
         n = almacen.olvidar_descartados_correo()
         if n:
