@@ -46,6 +46,18 @@ Lo que descarga va a        C:\Users\<usuario>\BotWeb\app\descargas
 Si algo falla, el detalle está en  C:\Users\<usuario>\BotWeb\instalacion.log
 
 
+La PC que manda los reportes a InvScan (desde la 4.1)
+-----------------------------------------------------
+Si el bot de ese ordenador tiene que mandar lo que baja a InvScan, el paquete tiene que llevar la conexión
+(el archivo «invscan_conexion.json», que pone quien prepara el paquete; lleva una clave: no lo pases a nadie más).
+- El instalador la deja puesta y crea la tarea «Enviar a InvScan» (cada 15 minutos).
+- En cada reporte que deba mandarse: marcar la casilla «Enviar a InvScan» y pulsar Guardar.
+- Cómo va: en Historial, la tarjeta «InvScan» (conectado, último envío, cuántos esperan) y el botón «Enviar ahora».
+- Si InvScan está apagado no se pierde nada: los archivos esperan y se mandan solos después.
+- Tailscale tiene que estar encendido y conectado en ese ordenador.
+Sin ese archivo, el bot funciona igual que siempre y no manda nada a InvScan.
+
+
 Actualizar
 ----------
 Cuando hay una versión nueva en GitHub, el bot lo avisa arriba: «Hay una nueva actualización».
@@ -53,11 +65,11 @@ Botón «Actualizar»: se descarga la versión nueva, el bot se cierra, se insta
 y antes se hace una copia de seguridad de la base de datos) y se vuelve a abrir solo.
 También en Ajustes > «Buscar actualizaciones».
 O bien: volver a abrir «Instalar Bot Web.cmd» (de una carpeta más nueva, o el mismo si descarga de GitHub).
-Cambia el programa pero CONSERVA los reportes, contraseñas, descargas y registros.
+Cambia el programa pero CONSERVA los reportes, contraseñas, descargas y registros (y la conexión con InvScan).
 
 
 Desinstalar
 -----------
 Menú Inicio > Bot Web > «Desinstalar Bot Web» (o el archivo «Desinstalar Bot Web.cmd»).
-Quita los accesos directos, las tareas programadas del bot y el programa.
+Quita los accesos directos, las tareas programadas del bot (también «Enviar a InvScan») y el programa.
 Pregunta aparte si borrar también los datos (por defecto se conservan). Python no se desinstala.

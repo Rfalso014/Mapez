@@ -473,7 +473,7 @@ nombres de mes (`%b`) salen en inglés (como siempre en Python).
 
 ---
 
-## v3.7 a v4.0 (rama New-tool)
+## v3.7 a v4.1 (rama New-tool)
 
 Las notas de diseño de estas versiones están en el **README**, que es el documento que lee el usuario:
 
@@ -486,3 +486,9 @@ Las notas de diseño de estas versiones están en el **README**, que es el docum
 * **4.0** — los errores de las demás computadoras llegan a la principal (un segundo servidor, solo en la red local,
   con clave y solo para recibir errores), arranque sin ventana negra («Bot Web.vbs» + pythonw, con los mensajes en
   `registros/consola.log`) y logotipo propio (README §28, con «Para los que programan» en §28.4).
+* **4.1** — «Enviar a InvScan»: lo que bajan los reportes (y Páginas) marcados se copia a una cola
+  (`datos/invscan_salida/`, tabla `invscan_salida`) y se manda al buzón de InvScan por Tailscale (multipart con
+  `Authorization: Bearer`, solo la biblioteca estándar); si no contesta, espera y se reintenta (al terminar cada
+  ejecución, cada pocos minutos con la interfaz abierta y con la tarea «\BotWeb\Enviar a InvScan» cada 15 min). La
+  conexión viene puesta en `invscan_conexion.json` (fuera de git); sin ese archivo no se ve nada (README §29, con «Para
+  los que programan» en §29.6).

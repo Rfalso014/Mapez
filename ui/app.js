@@ -1726,6 +1726,66 @@
     if (cb.checked) cargar();
     return { el: caja, leer: () => ({ activo: cb.checked, impresora: sel.value }), cargar };
   }
+  // ------------------------------------------------------------------ v4.1: «Enviar a InvScan»
+  // La casilla solo se enseña si en esta computadora está puesta la conexión con InvScan (la pone quien instala: no
+  // hay ningún campo para escribir la dirección ni el token).  `opts.visible` = ya se sabe (la Página lo trae); si no,
+  // se pregunta al bot.
+  function casillaInvscan(activo, alCambiar, opts) {
+    opts = opts || {};
+    const cb = h('input', { type: 'checkbox', checked: !!activo, 'data-enviar-invscan': '1' });
+    const equipo = h('span');
+    const caja = h('div', { class: 'imprimir-pdf invscan-envio oculto', 'data-casilla-invscan': '1' },
+      h('label', { class: 'casilla imp-cb' }, cb, ico('subir'), h('span', null, 'Enviar a InvScan')),
+      h('p', { class: 'ayuda' }, 'Cada archivo que baje (también el de cada comercio u opción) se manda solo a InvScan', equipo,
+        '. Si InvScan no contesta, el archivo espera y se manda más tarde: no se pierde. Solo se manda el archivo y el nombre del reporte (nunca contraseñas ni nada del navegador).'));
+    let visible = false;
+    const act = () => caja.classList.toggle('activa', cb.checked);
+    const mostrar = (d) => { visible = true; caja.classList.remove('oculto'); if (d && d.equipo) equipo.textContent = ' (como «' + d.equipo + '»)'; };
+    cb.addEventListener('change', () => { act(); if (alCambiar) alCambiar(cb.checked); });
+    act();
+    if (opts.visible === true) mostrar();
+    else if (opts.visible !== false) {
+      (async () => { let r; try { r = await api('GET', 'invscan'); } catch (e) { return; } if (r && r.activo) mostrar(r); })();
+    }
+    return { el: caja, leer: () => cb.checked, visible: () => visible, poner: (v) => { cb.checked = !!v; act(); } };
+  }
+
+  // v4.1: la tarjeta de estado (solo lectura): «InvScan: conectado como PC de la oficina · último envío hoy 10:15 · 2
+  // esperando · último problema …» y el botón «Enviar ahora».  Sin la conexión puesta no se enseña nada.
+  async function panelInvscan(donde) {
+    let enviando = false;
+    const pintar = async (d) => {
+      if (!d) { try { d = await api('GET', 'invscan'); } catch (e) { donde.replaceChildren(); return; } }
+      if (!d || !d.activo) { donde.replaceChildren(); return; }
+      const trozos = [];
+      if (d.conectado) trozos.push('conectado como ' + (d.equipo || 'esta computadora'));
+      else if (d.ultimo_latido) trozos.push('sin respuesta de InvScan (se probó ' + cuandoCorto(d.ultimo_latido) + ')');
+      else trozos.push('todavía no se ha comunicado con InvScan');
+      trozos.push(d.ultimo_envio ? 'último envío ' + cuandoCorto(d.ultimo_envio) + (d.ultimo_archivo ? ' («' + d.ultimo_archivo + '»)' : '') : 'todavía no se ha mandado ningún archivo');
+      trozos.push(d.pendientes === 1 ? '1 archivo esperando' : d.pendientes + ' archivos esperando');
+      const pr = d.problema;
+      const btn = boton(enviando ? 'Enviando…' : 'Enviar ahora', enviar, 'chico', { 'data-invscan-enviar': '1', disabled: enviando });
+      donde.replaceChildren(h('section', { class: 'tarjeta invscan-estado', 'data-invscan-estado': '1' },
+        h('header', null, h('h2', null, 'InvScan'), h('div', { class: 'botones' }, btn)),
+        h('p', { class: 'invscan-linea', 'data-invscan-linea': '1' }, h('span', { class: 'punto ' + (d.conectado ? 'ok' : 'error'), role: 'img', 'aria-label': d.conectado ? 'conectado' : 'sin conexión' }), ' ', trozos.join(' · ')),
+        pr ? h('p', { class: 'ayuda err', 'data-invscan-problema': '1' }, 'Último problema' + (pr.cuando ? ' (' + cuandoCorto(pr.cuando) + ')' : '') + ': ' +
+          (pr.archivo ? '«' + pr.archivo + '»' + (pr.reporte ? ' de «' + pr.reporte + '»' : '') + ': ' : '') + (pr.texto || '')) : null,
+        h('p', { class: 'ayuda' }, (d.reportes || []).length ? 'Mandan a InvScan: ' + d.reportes.join(', ') + '. Se intenta cada pocos minutos (y nada más terminar cada reporte).'
+          : 'Ningún reporte tiene marcado «Enviar a InvScan» (está en las opciones de cada reporte).')));
+    };
+    async function enviar() {
+      if (enviando) return;
+      enviando = true;
+      await pintar();
+      let r = null;
+      try { r = await api('POST', 'invscan/enviar', {}); toast(r.resultado || 'Hecho', r.ok ? 'ok' : 'aviso', 7000); } catch (e) { errorToast(e); }
+      enviando = false;
+      await pintar(r || undefined);
+    }
+    await pintar();
+    return () => pintar();
+  }
+
   // ------------------------------------------------------------------ v3.9: la ventana «Programar» (todo en una)
   // Reúne lo que antes estaban en cuatro botones de la fila: la fecha, «Descargar todas», imprimir y el horario.
   const DIAS_SEM = [['lun', 'lunes'], ['mar', 'martes'], ['mie', 'miércoles'], ['jue', 'jueves'], ['vie', 'viernes'],
@@ -3338,6 +3398,7 @@
       if (!ops.al_terminar) delete ops.al_terminar;
       ops.imprimir_pdf = impPdf.leer();                // v3.9: «Imprimir los PDF que descargue»
       if (!ops.imprimir_pdf.activo && !ops.imprimir_pdf.impresora) delete ops.imprimir_pdf;
+      if (invscan.visible()) { if (invscan.leer()) ops.enviar_invscan = true; else delete ops.enviar_invscan; }   // v4.1
       flujo.opciones = ops;
       const vars = {};
       o.variables.value.split(';').forEach((par) => { const i = par.indexOf('='); if (i > 0) vars[par.slice(0, i).trim()] = par.slice(i + 1).trim(); });
@@ -3420,6 +3481,8 @@
 
     // v3.9: «Imprimir los PDF que descargue» (a la vista, junto al nombre del reporte)
     const impPdf = casillaImprimir((flujo.opciones || {}).imprimir_pdf || {}, () => marcar());
+    // v4.1: «Enviar a InvScan» (solo si en esta computadora está puesta la conexión con InvScan)
+    const invscan = casillaInvscan((flujo.opciones || {}).enviar_invscan === true, () => marcar());
     // v3.9: «Al terminar, ejecutar…»: otros reportes que se ejecutan después de este (sin círculos: lo comprueba el bot)
     const alTerminar = (flujo.opciones || {}).al_terminar || {};
     const cajaCadena = h('div', { class: 'lista-casillas', 'data-al-terminar-lista': '1' });
@@ -3558,7 +3621,7 @@
       }), h('span', { class: 'espacio' }),
       boton('Volver a Reportes', async () => { if (!sucio || await confirmar('Cambios sin guardar', 'Hay cambios sin guardar. ¿Salir igualmente?', 'Salir')) location.hash = '#/reportes'; })));
     c.appendChild(panel(null, h('div', { class: 'formulario' }, ef('Nombre del reporte', inNombre), ef('Dirección (URL)', inUrl)),
-      impPdf.el,
+      impPdf.el, invscan.el,
       // v3.7: el nombre y la carpeta de lo que se descarga, a la vista (antes solo dentro de cada paso «Descargar»)
       h('details', { class: 'opciones', open: true, 'data-archivo-descargado': '1' }, h('summary', null, 'Archivo descargado (nombre y carpeta)'),
         archivoNombres,
@@ -3656,6 +3719,11 @@
     const configCaja = h('div');
     const historialCaja = h('div');
     const fondo = interruptorFondo(v.sin_navegador, 'sin-navegador-pagina');
+    // v4.1: «Enviar a InvScan» de lo que baje esta Página (se guarda al marcarla)
+    const invPag = casillaInvscan((v.invscan || {}).activo, async (si) => {
+      try { await api('POST', 'paginas/' + id + '/invscan', { activo: si }); toast(si ? 'Lo que baje esta página se mandará a InvScan' : 'Esta página ya no manda a InvScan', 'ok'); }
+      catch (e) { errorToast(e); invPag.poner(!si); }
+    }, { visible: !!(v.invscan || {}).visible });
     const avisar = (t, cl) => { estado.textContent = t || ''; estado.className = 'alerta ' + (cl || ''); };
     const todas = () => { const r = {}; for (const [k, f] of Object.entries(lectores)) { const e = f(); if (e) r[k] = e; } return r; };
     const dependientes = (fid) => v.filtros.filter((g) => (g.depende_de || []).includes(fid));
@@ -4019,7 +4087,7 @@
         boton('↻ Actualizar opciones', actualizarOpciones), boton('★ Guardar como favorito…', guardarFavorito), boton('Guardar como valores por defecto', guardarDefecto),
         h('span', { class: 'espacio' }), fondo.caja),
       h('p', { class: 'ayuda' }, 'Pon varias opciones con «Elegir varias» para descargar una vez por cada una (con más de ' + v.max_sin_confirmar + ' ejecuciones te pide confirmación; máximo ' + v.max_ejecuciones + ').'),
-      estado));
+      invPag.el, estado));
     c.appendChild(h('div', { class: 'rejilla' },
       h('div', null, panel('Archivos descargados', archivos), panel('Favoritos', favs)),
       h('div', null, panel('Últimas ejecuciones', historialCaja), panel('Vigilancia', vigCaja))));
@@ -5640,25 +5708,40 @@
           e.pagina_id ? chip('página', 'info') : null, e.correo_id ? chip('correo', 'info') : null),
         h('div', { class: 'cuando' }, cuandoCorto(e.cuando), h('br'), e.duracion ? duracionTexto(e.duracion) : { ok: 'bien', error: 'falló', detenido: 'detenido' }[est]),
         h('div', { class: 'acc' }, e.registro ? boton('Ver registro', () => verRegistro(e), 'chico') : null,
-          e.captura ? boton('Captura del error', () => verCaptura(e), 'chico sec') : null),
-        h('div', { class: 'det' + (est === 'error' ? ' err' : ''), title: e.mensaje || '' }, det || '—'));
+          e.captura ? boton('Captura del error', () => verCaptura(e), 'chico sec') : null,
+          puedeReintentar(e) ? boton('Reintentar lo que faltó', () => reintentar(e), 'chico primario',
+            { 'data-reintentar': String(e.id), title: 'Solo vuelve a hacer: ' + (e.reintento_texto || 'lo que faltó') }) : null),
+        h('div', { class: 'det' + (est === 'error' ? ' err' : ''), title: e.mensaje || '' }, det || '—',
+          puedeReintentar(e) && e.reintento_texto ? h('div', { class: 'falta' }, 'Faltó: ' + e.reintento_texto) : null));
     };
+    // v4.2: vuelve a hacer SOLO lo que faltó (las opciones que fallaron o a las que no llegó, los meses que no hizo…)
+    const puedeReintentar = (e) => !!(e.reporte_id && e.resultado !== 'ok' && (e.reintento || []).length);
+    async function reintentar(e) {
+      try {
+        await api('POST', 'historial/' + e.id + '/reintentar', {});
+        toast('Reintentando solo lo que faltó de «' + e.nombre + '»', 'ok');
+      } catch (err) { errorToast(err); }
+    }
     function pintar() {
       const todas = d.historial || [];
       const vis = filtro === 'todos' ? todas : todas.filter((e) => (filtro === 'ok' ? e.resultado === 'ok' : e.resultado !== 'ok'));
       claveLista(lista, vis, (e) => e.id, fila, { vacio: () => h('li', { class: 'fila-vacia' }, todas.length ? 'Ninguna ejecución con ese filtro.' : 'Todavía no hay ejecuciones.') });
       meta.textContent = (filtro === 'todos' ? '' : vis.length + ' de ') + todas.length + ' ejecuciones';
     }
+    const invCaja = h('div', { 'data-invscan': '1' });          // v4.1: el envío a InvScan (si está puesto)
+    c.appendChild(invCaja);
     const otros = h('div', { 'data-otros-equipos': '1' });
     c.appendChild(otros);
     c.appendChild(h('section', { class: 'tarjeta' }, h('header', null, h('h2', null, 'Ejecuciones'),
       h('div', { class: 'chips-filtro', role: 'group', 'aria-label': 'Filtrar' }, botonesFiltro), meta), lista));
     pintar();
     const pintarOtros = await panelOtrosEquipos(otros);
+    const pintarInv = await panelInvscan(invCaja);
     const actualizar = actualizador(() => api('GET', 'historial?limite=150'), (x) => { d = x; pintar(); });
     const pronto = demorar(actualizar, 500);
-    return { actualizar: async () => { await actualizar(); await pintarOtros(); },
-      evento: (ev) => { if ((ev.tipo === 'trabajo' && ev.estado !== 'en_curso') || ev.tipo === 'correo') pronto(); if (ev.tipo === 'errores_otros') pintarOtros(); } };
+    const prontoInv = demorar(pintarInv, 4000);
+    return { actualizar: async () => { await actualizar(); await pintarOtros(); await pintarInv(); },
+      evento: (ev) => { if ((ev.tipo === 'trabajo' && ev.estado !== 'en_curso') || ev.tipo === 'correo') { pronto(); prontoInv(); } if (ev.tipo === 'errores_otros') pintarOtros(); } };
   };
 
   // v4.0: los fallos que llegan de OTRAS computadoras de la red.  Van en Historial, que es donde el usuario ya mira
@@ -5741,6 +5824,9 @@
       recuperacion_automatica: h('input', { type: 'checkbox', checked: a.recuperacion_automatica }),
       esperar_carga: h('input', { type: 'checkbox', checked: a.esperar_carga }),
       ver_mientras_trabaja: h('input', { type: 'checkbox', checked: a.ver_mientras_trabaja }),
+      // v4.2: si una tarea programada falla, volver a intentar sola lo que faltó
+      reintentos_programados: h('input', { type: 'number', value: a.reintentos_programados ?? 2, min: '0', max: '5', step: '1', style: 'width:6em', 'data-reintentos': '1' }),
+      minutos_reintento: h('input', { type: 'number', value: a.minutos_reintento ?? 15, min: '1', max: '240', step: '1', style: 'width:6em', 'data-minutos-reintento': '1' }),
     };
     f.navegador.value = a.navegador || 'chrome';
     const guardar = async () => {
@@ -5754,7 +5840,9 @@
       ef('Pausa entre pasos (s)', f.pausa_entre_pasos), ef('Carpeta de descargas', campoRuta(f.carpeta_descargas, { titulo: 'Carpeta de descargas del bot' })),
       ef('Recuperación automática', f.recuperacion_automatica, 'Si un elemento de un menú no se ve, pasar el ratón por el menú o volver a abrir la lista.'),
       ef('Esperar a que la página cargue', f.esperar_carga, 'Ruedas o barras de «cargando…» y peticiones pendientes. Los menús y listas abiertos no cuentan.'),
-      ef('Ver mientras trabaja', f.ver_mientras_trabaja, 'Navegador visible al ejecutar desde esta ventana (las tareas programadas van ocultas).')),
+      ef('Ver mientras trabaja', f.ver_mientras_trabaja, 'Navegador visible al ejecutar desde esta ventana (las tareas programadas van ocultas).'),
+      ef('Si una tarea programada falla, reintentar', h('span', null, f.reintentos_programados, ' veces, cada ', f.minutos_reintento, ' minutos'),
+        'Solo vuelve a hacer lo que faltó (las opciones o los meses que fallaron). No reintenta si falta o se rechazó una contraseña, ni si lo paraste tú. 0 = no reintentar.')),
       h('div', { class: 'fila' }, boton('Guardar ajustes', guardar, 'primario'))));
     await panelErroresDeOtros(c);
     c.appendChild(panel('Guía de inicio', h('p', { class: 'ayuda' }, 'Te enseña con flechas dónde está cada cosa. Se puede saltar en cualquier momento.'),
@@ -5785,7 +5873,19 @@
         pintar();
       };
       sw.addEventListener('change', guardarRecibir);
-      const dir = r.direccion || ('http://' + ((r.direcciones || [])[0] || 'la-dirección-de-este-equipo') + ':' + r.puerto);
+      // v4.2: con varias tarjetas de red (la de la oficina, la de WSL…), elegir en cuál escuchar
+      const varias = (r.direcciones || []).length > 1;
+      const selDir = varias ? h('select', { 'data-recibir-direccion': '1' },
+        h('option', { value: '', selected: !r.elegida }, 'Automática (' + (r.recomendada || r.direcciones[0]) + ')'),
+        ...r.direcciones.map(ip => h('option', { value: ip, selected: r.elegida === ip }, ip))) : null;
+      if (selDir) selDir.addEventListener('change', async () => {
+        try {
+          await api('PUT', 'errores/recibir', { activo: sw.checked, puerto: parseInt(puerto.value, 10) || 8765, direccion: selDir.value });
+          toast('Dirección de red cambiada: escribe la nueva en las otras computadoras', 'ok', 7000);
+        } catch (e) { errorToast(e); }
+        pintar();
+      });
+      const dir = r.direccion || ('http://' + (r.recomendada || (r.direcciones || [])[0] || 'la-dirección-de-este-equipo') + ':' + r.puerto);
       const copiar = async (texto, que) => {
         try { await navigator.clipboard.writeText(texto); toast(que + ' copiado', 'ok'); }
         catch (e) { toast('Cópialo a mano: ' + texto, 'aviso', 9000); }
@@ -5795,11 +5895,12 @@
           + 'Bot Web escucha únicamente en la red local (nunca en Internet) y pide esta clave.'),
         h('label', { class: 'interruptor' }, sw, h('span', null, 'Recibir los errores de otras computadoras')),
         r.activo || r.pedido ? h('div', { class: 'formulario' },
-          h('label', null, 'Puerto'), h('div', null, puerto, h('div', { class: 'ayuda' }, 'Cámbialo solo si ese puerto ya está ocupado.'), boton('Aplicar', guardarRecibir, 'chico', { 'data-recibir-puerto': '1' }))) : null,
+          h('label', null, 'Puerto'), h('div', null, puerto, h('div', { class: 'ayuda' }, 'Cámbialo solo si ese puerto ya está ocupado.'), boton('Aplicar', guardarRecibir, 'chico', { 'data-recibir-puerto': '1' })),
+          selDir ? h('label', null, 'Dirección de red') : null,
+          selDir ? h('div', null, selDir, h('div', { class: 'ayuda' }, 'Esta computadora tiene varias conexiones de red. Si desde las otras no llega nada, elige aquí la de la red de la oficina (casi siempre la que empieza por 192.168).')) : null) : null,
         r.activo ? h('div', { class: 'dir' }, 'En las otras computadoras escribe esto en Ajustes:',
           h('div', null, 'Dirección: ', h('strong', null, dir)),
-          h('div', null, 'Clave: ', h('strong', null, r.clave)),
-          (r.direcciones || []).length > 1 ? h('div', { class: 'ayuda' }, 'Si esa dirección no funciona, prueba con: ' + r.direcciones.join(', ')) : null) : null,
+          h('div', null, 'Clave: ', h('strong', null, r.clave))) : null,
         r.activo ? h('div', { class: 'fila' },
           boton('Copiar la dirección', () => copiar(dir, 'La dirección'), 'chico', { 'data-copiar-dir': '1' }),
           boton('Copiar la clave', () => copiar(r.clave, 'La clave'), 'chico', { 'data-copiar-clave': '1' }),

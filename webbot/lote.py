@@ -293,7 +293,8 @@ def ejecutar_lote(rutas, carpeta_perfiles, carpeta_registros, carpeta_descargas=
                 item = ResultadoFlujoLote(ruta, os.path.splitext(os.path.basename(ruta))[0])
             item.despues_de = tras.get(n - 1, "")
             lote.items.append(item)
-            if detener is not None and detener.is_set():
+            # v4.2: si uno se paró (botón «Detener» o se cerró la ventana del navegador), los demás no se ejecutan
+            if lote.detenido or (detener is not None and detener.is_set()):
                 lote.detenido = True
                 item.estado = "no_ejecutado"
                 continue

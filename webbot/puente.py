@@ -172,6 +172,20 @@ def direcciones_de_este_equipo():
     return res
 
 
+def recomendada(direcciones):
+    """v4.2: de las direcciones del equipo, la que más probablemente sea la de la red de la oficina: primero las
+    192.168.x.x, luego las 10.x.x.x y por último las 172.16–31.x.x (ahí suelen caer las tarjetas virtuales de WSL o
+    Hyper-V, que los otros equipos no ven).  «» si no hay ninguna."""
+    def orden(ip):
+        if ip.startswith("192.168."):
+            return 0
+        if ip.startswith("10."):
+            return 1
+        return 2
+    lista = sorted([d for d in direcciones or [] if d], key=orden)      # (sorted es estable: dentro, el orden de Windows)
+    return lista[0] if lista else ""
+
+
 # ============================================================== el equipo central: recibir
 class _Manejador(http.server.BaseHTTPRequestHandler):
     server_version = "BotWebPuente"
@@ -295,7 +309,7 @@ class Receptor:
         self.rechazos = 0
         if not self.clave:
             raise ErrorPuente("Primero hace falta una clave para que los otros equipos puedan mandar sus errores.")
-        self.direccion = str(direccion or "") or (direcciones_de_este_equipo() or [""])[0]
+        self.direccion = str(direccion or "") or recomendada(direcciones_de_este_equipo())
         if not self.direccion:
             raise ErrorPuente("Este equipo no tiene una dirección de red local (192.168.x.x, 10.x.x.x o 172.16-31.x.x). "
                               "Conéctalo a la red y vuelve a intentarlo.")

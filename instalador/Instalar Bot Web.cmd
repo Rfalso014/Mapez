@@ -58,7 +58,9 @@ $script:MensajeAmigable = $null
 # Lo que NUNCA se copia (datos de quien comparte el bot) y lo que se conserva al actualizar.
 $CarpetasNoCopiar = @('.git', '.github', '.claude', '.vscode', '.idea', '.venv', 'venv', '__pycache__', 'tests', 'node_modules')
 $CarpetasDatos = @('datos', 'perfiles', 'registros', 'descargas')
-$Conservar = @('datos', 'perfiles', 'registros', 'descargas', 'flujos', '.venv')
+$Conservar = @('datos', 'perfiles', 'registros', 'descargas', 'flujos', '.venv', 'invscan_conexion.json')
+# (v4.1) invscan_conexion.json: la conexion con InvScan de ESTA computadora. Se conserva al actualizar; si el bot nuevo
+# trae uno (el paquete para compartir lo lleva si existe), ese lo sustituye.
 
 # ------------------------------------------------------------------------------------------------ mensajes
 function Escribir-Log([string]$texto) {
@@ -612,6 +614,14 @@ function Principal {
         Fallar ("La comprobación final falló: {0}" -f $ultimas)
     }
     Info 'OK: Bot Web funciona.'
+
+    # (v4.1) Si esta computadora manda los reportes a InvScan (lleva invscan_conexion.json), la tarea de Windows
+    # «Enviar a InvScan» (cada 15 minutos) se crea o se actualiza ya. Si falla, el bot la crea solo al abrirse.
+    if (Test-Path -LiteralPath (Join-Path $App 'invscan_conexion.json')) {
+        $r = Ejecutar $VenvPy @('-X', 'utf8', (Join-Path $App 'bot.py'), '--invscan-tarea') 120 $App
+        if ($r.Codigo -eq 0) { Info 'Envío a InvScan: puesto (tarea «Enviar a InvScan», cada 15 minutos).' }
+        else { Aviso 'No se pudo crear la tarea «Enviar a InvScan»; Bot Web lo intentará solo al abrirse.' }
+    }
 
     Write-Host ''
     if ($Actualizando) { Write-Host '  ¡Listo! Bot Web quedó actualizado.' -ForegroundColor Green }

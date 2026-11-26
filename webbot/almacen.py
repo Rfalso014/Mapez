@@ -38,6 +38,9 @@ Tablas:
   esperando|en_curso|ok|error|detenido|cancelado, resumen, visible, empieza, pedido): lo que se está ejecutando FUERA de
   la interfaz (tareas de Windows), con su progreso; la interfaz y la ventanita lo leen y piden «Detener» con `pedido`.
   Las filas de procesos que ya no existen se borran solas (`lista_en_curso`).
+- v4.0 «puente de errores»: `errores_salida` (la cola de este equipo) y `errores_recibidos` (la bandeja del central).
+- v4.1 «Enviar a InvScan»: `invscan_salida` (uuid, reporte, nombre, ruta de la copia, intentos, último error, cuándo se
+  entregó, lo que contestó InvScan): los archivos descargados que esperan a mandarse al buzón de InvScan.
 
 API principal (`Almacen`):
     listar(), obtener(id), obtener_por_nombre(nombre), cargar_flujo(id), guardar(flujo, id=None),
@@ -397,6 +400,35 @@ CREATE INDEX IF NOT EXISTS errores_recibidos_por_fecha ON errores_recibidos(reci
 MAX_ERRORES_RECIBIDOS = 500       # la bandeja guarda como mucho estos (se borran los más viejos)
 MAX_ERRORES_COLA = 200            # la cola de salida de un equipo (si no se pueden mandar, se tiran los más viejos)
 
+# v4.1 «Enviar a InvScan»: los archivos descargados que faltan por mandar al buzón de InvScan (ver `webbot/invscan.py`).
+# Cada fila es UNA copia de un archivo (en `datos/invscan_salida/`) con su `uuid`: reenviar el mismo uuid es seguro (el
+# buzón lo reconoce).  Pendiente = `enviado_en` vacío y `estado_servidor` vacío.  `estado_servidor`: ok | igual (llegó) |
+# error (llegó, pero InvScan no pudo cargarlo: no se reintenta) | local (no se puede mandar: demasiado grande, ya no está)
+# | descartado (la cola estaba llena).  `proximo` = no reintentar antes de esa hora (clave mal, archivo grande…);
+# `bloqueo` = otro proceso lo está mandando ahora mismo (la interfaz y la tarea de Windows pueden coincidir).
+ESQUEMA_INVSCAN = """
+CREATE TABLE IF NOT EXISTS invscan_salida (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT NOT NULL UNIQUE,
+    reporte TEXT NOT NULL DEFAULT '',
+    nombre TEXT NOT NULL DEFAULT '',
+    ruta TEXT NOT NULL DEFAULT '',
+    tamano INTEGER NOT NULL DEFAULT 0,
+    creado TEXT NOT NULL,
+    intentos INTEGER NOT NULL DEFAULT 0,
+    ultimo_error TEXT NOT NULL DEFAULT '',
+    enviado_en TEXT NOT NULL DEFAULT '',
+    estado_servidor TEXT NOT NULL DEFAULT '',
+    mensaje_servidor TEXT NOT NULL DEFAULT '',
+    proximo TEXT NOT NULL DEFAULT '',
+    bloqueo TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS invscan_salida_pendientes ON invscan_salida(enviado_en, estado_servidor, id);
+"""
+MAX_INVSCAN_PENDIENTES = 300      # archivos esperando a InvScan; si hubiera más, se descartan los más viejos
+MAX_INVSCAN_ENTREGADOS = 200      # filas de lo ya entregado que se recuerdan (los archivos ya se borraron)
+MAX_INVSCAN_PROBLEMAS = 50        # filas con problema (con su archivo, para mirarlo); las más viejas se borran
+
 AJUSTES_DEFECTO = {
     "navegador": "chrome",
     "timeout_paso": 60,
@@ -407,9 +439,13 @@ AJUSTES_DEFECTO = {
     "esperar_carga": True,
     "ver_mientras_trabaja": True,
     "guia_vista": False,          # v3.8: la guía de inicio ya se vio o se saltó
+    # v4.2: si una TAREA PROGRAMADA falla, se vuelve a intentar sola lo que faltó (0 = no) cada tantos minutos
+    "reintentos_programados": 2,
+    "minutos_reintento": 15,
     # v4.0 «puente de errores».  Las CLAVES no están aquí a propósito: viven en `meta` y no salen por /api/ajustes.
     "recibir_errores": False,     # este equipo es el central y escucha los fallos de los demás (apagado de fábrica)
     "recibir_puerto": 8765,
+    "recibir_direccion": "",      # v4.2: la dirección de red elegida a mano («» = la recomendada, automática)
     "enviar_errores_a": "",       # en los demás equipos: «http://192.168.1.50:8765»
     "nombre_equipo": "",          # cómo se llama este equipo en la lista («Caja 2»)
 }
@@ -455,6 +491,7 @@ def _url_de(flujo):
 
 class Almacen:
     al_registrar = None            # v4.0: gancho «una ejecución acabó mal» (lo pone webbot/puente.enganchar)
+    al_terminar_bien = None        # v4.1: gancho «una ejecución acabó bien, con archivos» (lo pone webbot/invscan.enganchar)
 
     def __init__(self, ruta=None):
         self.ruta = os.path.abspath(ruta or ruta_por_defecto())
@@ -488,8 +525,13 @@ class Almacen:
             if "correo_id" not in {f[1] for f in con.execute("PRAGMA table_info(ejecuciones)")}:
                 con.execute("ALTER TABLE ejecuciones ADD COLUMN correo_id INTEGER")
             con.execute("CREATE INDEX IF NOT EXISTS ejecuciones_por_correo ON ejecuciones(correo_id, id)")
+            # v4.2: lo que faltó en cada ejecución (JSON, ver webbot/reintento.py).  Después de la migración de la 3.2,
+            # que rehace la tabla en las bases de datos antiguas.
+            if "reintento" not in {f[1] for f in con.execute("PRAGMA table_info(ejecuciones)")}:
+                con.execute("ALTER TABLE ejecuciones ADD COLUMN reintento TEXT NOT NULL DEFAULT ''")
             con.executescript(ESQUEMA_EN_CURSO)              # v3.7: tabla nueva (no cambia nada de lo anterior)
             con.executescript(ESQUEMA_ERRORES)               # v4.0: tablas nuevas (no cambian nada de lo anterior)
+            con.executescript(ESQUEMA_INVSCAN)               # v4.1: tabla nueva (no cambia nada de lo anterior)
 
     def _tablas(self, con):
         return {f[0] for f in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -795,7 +837,7 @@ class Almacen:
 
     # -------------------------------------------------------------- historial
     def registrar_ejecucion(self, reporte_id, resultado, mensaje="", archivos=None, cuando=None, duracion=None,
-                            registro="", captura="", pagina_id=None, correo_id=None):
+                            registro="", captura="", pagina_id=None, correo_id=None, reintento=None):
         """Anota una ejecución.  `resultado`: «ok», «error» o «detenido».  v3.2: con `pagina_id` (y `reporte_id` None)
         es una ejecución de una Página; v3.4: con `correo_id`, la revisión de una búsqueda de correo (los archivos se
         guardan con su ruta completa, para «Abrir archivo»)."""
@@ -812,16 +854,34 @@ class Almacen:
             if c.execute("SELECT 1 FROM %s WHERE id = ?" % tabla, (clave,)).fetchone() is None:
                 return False
             c.execute("INSERT INTO ejecuciones(reporte_id, pagina_id, correo_id, cuando, resultado, mensaje, archivos, "
-                      "duracion, registro, captura) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                      "duracion, registro, captura, reintento) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                       (clave if columna == "reporte_id" else None, clave if columna == "pagina_id" else None,
                        clave if columna == "correo_id" else None, _ahora(cuando), resultado, (mensaje or "")[:300],
-                       json.dumps(nombres, ensure_ascii=False), duracion, registro or "", captura or ""))
+                       json.dumps(nombres, ensure_ascii=False), duracion, registro or "", captura or "",
+                       json.dumps(reintento, ensure_ascii=False) if (reintento and columna == "reporte_id"
+                                                                     and resultado != "ok") else ""))
             c.execute("DELETE FROM ejecuciones WHERE {0} = ? AND id NOT IN "
                       "(SELECT id FROM ejecuciones WHERE {0} = ? ORDER BY id DESC LIMIT ?)".format(columna),
                       (clave, clave, MAX_HISTORIAL_POR_REPORTE))
         if resultado != "ok":
             self._avisar_fallo(tabla, clave, mensaje, registro)
+        elif archivos and tabla in ("reportes", "paginas"):
+            self._avisar_bien(tabla, clave, [str(a) for a in archivos])
         return True
+
+    def _avisar_bien(self, tabla, clave, archivos):
+        """v4.1: una ejecución de un reporte o de una Página ha acabado BIEN y ha guardado archivos (con su ruta
+        completa).  Si alguien enganchó `al_terminar_bien` («Enviar a InvScan» lo hace al arrancar), se le cuenta.
+        Nunca lanza excepciones: lo que haga el gancho no debe estropear la ejecución ni su historial."""
+        gancho = getattr(self, "al_terminar_bien", None)
+        if gancho is None:
+            return
+        try:
+            f = self._con().execute("SELECT nombre FROM %s WHERE id = ?" % tabla, (clave,)).fetchone()
+            gancho({"tabla": tabla, "id": clave, "nombre": (f["nombre"] if f is not None else "") or "",
+                    "archivos": list(archivos)})
+        except Exception:              # noqa: BLE001
+            pass
 
     def _avisar_fallo(self, tabla, clave, mensaje, registro):
         """v4.0: una ejecución ha acabado mal.  Si alguien enganchó `al_registrar` (el puente de errores lo hace al
@@ -848,14 +908,16 @@ class Almacen:
             pass
         return self.registrar_ejecucion(reporte_id, estado, "" if res.ok else res.resumen(), res.archivos,
                                         registro=getattr(res, "ruta_log", "") or "",
-                                        captura=getattr(res, "ruta_captura", "") or "")
+                                        captura=getattr(res, "ruta_captura", "") or "",
+                                        reintento=getattr(res, "reintento", None) or None)
 
     def historial(self, reporte_id=None, limite=50, pagina_id=None, correo_id=None):
         """Últimas ejecuciones (la más reciente primero): dicts {reporte_id, pagina_id, correo_id, nombre, cuando,
         resultado, mensaje, archivos}.  Sin `reporte_id`, `pagina_id` ni `correo_id`: todas (reportes, Páginas y
         búsquedas de correo)."""
         sql = ("SELECT e.id, e.reporte_id, e.pagina_id, e.correo_id, COALESCE(r.nombre, p.nombre, b.nombre) AS nombre, "
-               "e.cuando, e.resultado, e.mensaje, e.archivos, e.duracion, e.registro, e.captura FROM ejecuciones e "
+               "e.cuando, e.resultado, e.mensaje, e.archivos, e.duracion, e.registro, e.captura, e.reintento "
+               "FROM ejecuciones e "
                "LEFT JOIN reportes r ON r.id = e.reporte_id LEFT JOIN paginas p ON p.id = e.pagina_id "
                "LEFT JOIN busquedas_correo b ON b.id = e.correo_id "
                "WHERE (r.id IS NOT NULL OR p.id IS NOT NULL OR b.id IS NOT NULL)")
@@ -872,18 +934,35 @@ class Almacen:
         sql += " ORDER BY e.id DESC LIMIT ?"
         args.append(int(limite))
         res = []
+        from . import reintento as mod_reintento
         for f in self._con().execute(sql, args):
             d = dict(f)
             try:
                 d["archivos"] = json.loads(d["archivos"] or "[]")
             except ValueError:
                 d["archivos"] = []
+            d["reintento"] = mod_reintento.de_texto(d.get("reintento"))     # v4.2: lo que faltó ([] = nada)
+            if d["reintento"]:
+                try:
+                    d["reintento_texto"] = mod_reintento.describir(d["reintento"])
+                except (TypeError, ValueError, KeyError):
+                    d["reintento_texto"] = ""
             res.append(d)
         return res
 
     def ejecucion(self, ejecucion_id):
         f = self._con().execute("SELECT * FROM ejecuciones WHERE id = ?", (int(ejecucion_id),)).fetchone()
         return dict(f) if f else None
+
+    def quitar_reintento(self, ejecucion_id):
+        """v4.2: lo que faltó en esa ejecución ya se reintentó (lo que siga faltando lo lleva la ejecución nueva)."""
+        with self._transaccion() as c:
+            c.execute("UPDATE ejecuciones SET reintento = '' WHERE id = ?", (int(ejecucion_id),))
+
+    def ultima_ejecucion_id(self, reporte_id):
+        """v4.2: el id de la última ejecución anotada de un reporte (o None)."""
+        f = self._con().execute("SELECT MAX(id) FROM ejecuciones WHERE reporte_id = ?", (int(reporte_id),)).fetchone()
+        return f[0] if f and f[0] is not None else None
 
     def ultima_ejecucion(self, reporte_id):
         h = self.historial(reporte_id, limite=1)
@@ -1241,6 +1320,114 @@ class Almacen:
             c.execute("UPDATE errores_salida SET intentos = intentos + 1, ultimo = ? WHERE id = ?",
                       ((motivo or "")[:200], int(fila_id)))
         return True
+
+    # ------------------------------------------------- v4.1: cola de salida hacia InvScan
+    _PENDIENTE_INVSCAN = "enviado_en = '' AND estado_servidor = ''"
+
+    def encolar_invscan(self, uuid, reporte, nombre, ruta, tamano=0, estado="", mensaje="", cuando=None):
+        """Apunta un archivo (ya copiado a la cola) para mandarlo a InvScan.  Con `estado` («local») queda apuntado
+        como problema y NO se manda (p. ej. pesa demasiado).  Devuelve el id de la fila (0 si el uuid ya estaba)."""
+        with self._transaccion() as c:
+            if c.execute("SELECT 1 FROM invscan_salida WHERE uuid = ?", (str(uuid),)).fetchone() is not None:
+                return 0
+            cur = c.execute("INSERT INTO invscan_salida(uuid, reporte, nombre, ruta, tamano, creado, estado_servidor, "
+                            "mensaje_servidor, enviado_en) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (str(uuid), str(reporte or "")[:LARGO_MAX_NOMBRE], str(nombre or "")[:250], str(ruta or ""),
+                             int(tamano or 0), _ahora(cuando), str(estado or ""), str(mensaje or "")[:500],
+                             _ahora(cuando) if estado else ""))
+            return int(cur.lastrowid)
+
+    def invscan_pendientes(self, limite=50, forzar=False, ahora=None):
+        """Lo que falta por mandar, lo más viejo primero.  Sin `forzar`, se saltan los que están «en pausa» (`proximo`
+        todavía no ha llegado: la clave no coincidía, el archivo era grande…)."""
+        sql = "SELECT * FROM invscan_salida WHERE %s" % self._PENDIENTE_INVSCAN
+        args = []
+        if not forzar:
+            sql += " AND (proximo = '' OR proximo <= ?)"
+            args.append(_ahora(ahora))
+        sql += " ORDER BY id LIMIT ?"
+        args.append(int(limite))
+        return [dict(f) for f in self._con().execute(sql, args).fetchall()]
+
+    def invscan_contar_pendientes(self):
+        return self._con().execute("SELECT COUNT(*) FROM invscan_salida WHERE %s" % self._PENDIENTE_INVSCAN).fetchone()[0]
+
+    def invscan_tomar(self, fila_id, segundos=300, ahora=None):
+        """Lo «coge» para mandarlo (durante `segundos`): si otro proceso ya lo tiene cogido o ya se entregó, False.
+        Así la interfaz y la tarea de Windows nunca mandan el mismo archivo a la vez."""
+        ahora = ahora or datetime.datetime.now()
+        hasta = _ahora(ahora + datetime.timedelta(seconds=segundos))
+        with self._transaccion() as c:
+            cur = c.execute("UPDATE invscan_salida SET bloqueo = ? WHERE id = ? AND %s AND (bloqueo = '' OR bloqueo <= ?)"
+                            % self._PENDIENTE_INVSCAN, (hasta, int(fila_id), _ahora(ahora)))
+            return cur.rowcount == 1
+
+    def invscan_entregado(self, fila_id, estado, mensaje="", ruta=None, cuando=None):
+        """InvScan contestó (ok / igual / error) o el archivo ya no se puede mandar (local): ya no se reintenta.
+        `ruta` = la nueva ruta del archivo («» si se borró)."""
+        with self._transaccion() as c:
+            if ruta is None:
+                c.execute("UPDATE invscan_salida SET enviado_en = ?, estado_servidor = ?, mensaje_servidor = ?, bloqueo = '', "
+                          "intentos = intentos + 1 WHERE id = ?",
+                          (_ahora(cuando), str(estado or ""), str(mensaje or "")[:500], int(fila_id)))
+            else:
+                c.execute("UPDATE invscan_salida SET enviado_en = ?, estado_servidor = ?, mensaje_servidor = ?, bloqueo = '', "
+                          "intentos = intentos + 1, ruta = ? WHERE id = ?",
+                          (_ahora(cuando), str(estado or ""), str(mensaje or "")[:500], str(ruta), int(fila_id)))
+        return True
+
+    def invscan_fallo(self, fila_id, motivo="", proximo=None):
+        """Un intento que no salió (InvScan apagado, clave que no coincide…): sigue en la cola.  `proximo` (datetime) =
+        no volver a intentarlo antes de esa hora."""
+        with self._transaccion() as c:
+            c.execute("UPDATE invscan_salida SET intentos = intentos + 1, ultimo_error = ?, proximo = ?, bloqueo = '' "
+                      "WHERE id = ?", ((motivo or "")[:300], _ahora(proximo) if proximo else "", int(fila_id)))
+        return True
+
+    def invscan_fila(self, fila_id):
+        f = self._con().execute("SELECT * FROM invscan_salida WHERE id = ?", (int(fila_id),)).fetchone()
+        return dict(f) if f is not None else None
+
+    def invscan_filas(self, limite=20):
+        """Las últimas filas (la más reciente primero), para enseñar el estado."""
+        return [dict(f) for f in self._con().execute("SELECT * FROM invscan_salida ORDER BY id DESC LIMIT ?",
+                                                      (int(limite),)).fetchall()]
+
+    def invscan_ultimo_envio(self):
+        """La última entrega buena (ok / igual) o None."""
+        f = self._con().execute("SELECT * FROM invscan_salida WHERE estado_servidor IN ('ok', 'igual') "
+                                "ORDER BY enviado_en DESC, id DESC LIMIT 1").fetchone()
+        return dict(f) if f is not None else None
+
+    def invscan_ultimo_problema(self):
+        """El último archivo con problema (InvScan no pudo cargarlo, demasiado grande, la cola estaba llena…) o None."""
+        f = self._con().execute("SELECT * FROM invscan_salida WHERE estado_servidor IN ('error', 'local', 'descartado') "
+                                "ORDER BY enviado_en DESC, id DESC LIMIT 1").fetchone()
+        return dict(f) if f is not None else None
+
+    def invscan_podar(self):
+        """Mantiene la cola en un tamaño razonable.  Devuelve las rutas de los archivos que ya sobran (las borra quien
+        llama): lo entregado bien ya no tiene archivo; de los problemas se guardan los `MAX_INVSCAN_PROBLEMAS` últimos;
+        si hay más de `MAX_INVSCAN_PENDIENTES` esperando, los más viejos se descartan (y quedan como problema)."""
+        sobran = []
+        with self._transaccion() as c:
+            viejos = c.execute("SELECT id, ruta FROM invscan_salida WHERE %s ORDER BY id DESC LIMIT -1 OFFSET ?"
+                               % self._PENDIENTE_INVSCAN, (MAX_INVSCAN_PENDIENTES,)).fetchall()
+            for f in viejos:
+                sobran.append(f["ruta"])
+                c.execute("UPDATE invscan_salida SET estado_servidor = 'descartado', enviado_en = ?, ruta = '', "
+                          "mensaje_servidor = ? WHERE id = ?", (_ahora(), "La cola estaba llena (más de %d archivos sin "
+                                                                "poder mandar): este no se manda." % MAX_INVSCAN_PENDIENTES,
+                                                                f["id"]))
+            for estados, maximo in ((("ok", "igual"), MAX_INVSCAN_ENTREGADOS),
+                                    (("error", "local", "descartado"), MAX_INVSCAN_PROBLEMAS)):
+                marcas = ",".join("?" * len(estados))
+                filas = c.execute("SELECT id, ruta FROM invscan_salida WHERE estado_servidor IN (%s) ORDER BY id DESC "
+                                  "LIMIT -1 OFFSET ?" % marcas, estados + (maximo,)).fetchall()
+                for f in filas:
+                    sobran.append(f["ruta"])
+                    c.execute("DELETE FROM invscan_salida WHERE id = ?", (f["id"],))
+        return [r for r in sobran if r]
 
     # ------------------------------------------------- v4.0: bandeja del equipo central
     def guardar_error_recibido(self, datos):

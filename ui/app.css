@@ -76,6 +76,10 @@ kbd { font: 11px var(--f-mono); border: 1px solid var(--linea); padding: 2px 6px
                       border-radius: var(--radio-chico); padding: 8px 12px; overflow-wrap: anywhere; }
 .otros-equipos .dir strong { font: 600 13.5px var(--f-mono); }
 .otros-equipos .filas .equipo { font: 600 12.5px var(--f-mono); color: var(--vivo); }
+/* v4.1: el envío a InvScan (tarjeta de estado en Historial) */
+.invscan-estado .invscan-linea { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 600;
+                                 overflow-wrap: anywhere; min-width: 0; }
+.invscan-estado .ayuda.err { overflow-wrap: anywhere; }
 .contador { position: absolute; top: -6px; right: -6px; background: var(--marca); color: var(--sobre-marca); font: 600 10.5px var(--f-mono);
             border-radius: 10px; padding: 1px 6px; min-width: 18px; text-align: center; }
 
@@ -180,6 +184,7 @@ p.ayuda + p.ayuda { margin-top: -2px; }
 .fila-rep .det { grid-column: 2; font: 12px var(--f-mono); color: var(--suave); overflow-wrap: anywhere; min-width: 0; }
 .fila-rep .det.err { color: var(--error); }
 .fila-rep .det.vivo { color: var(--vivo); }
+.fila-rep .det .falta { margin-top: 2px; font-family: var(--f-texto); color: var(--texto); }   /* v4.2: lo que faltó */
 .fila-rep .cuando { font: 11.5px/1.5 var(--f-mono); color: var(--suave); text-align: right; grid-row: 1 / span 2; grid-column: 3; white-space: nowrap; }
 .fila-rep .acc { grid-row: 1 / span 2; grid-column: 4; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .fila-rep .barra { grid-column: 2 / -1; height: 3px; background: var(--linea); border-radius: 2px; overflow: hidden; margin-top: 5px; }

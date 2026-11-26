@@ -848,6 +848,16 @@ class Detenido(Exception):
     """El usuario pidió detener la ejecución."""
 
 
+class NavegadorCerrado(Exception):
+    """v4.2: ya no queda ninguna pestaña abierta.  `por_usuario` = la ventana estaba a la vista y alguien la cerró (se
+    para, como «Detener»); si no, el navegador se cerró solo (es un fallo).  En los dos casos NO se sigue probando paso a
+    paso ni opción a opción con un navegador que ya no existe."""
+
+    def __init__(self, por_usuario, texto):
+        super().__init__(texto)
+        self.por_usuario = por_usuario
+
+
 class ResultadoEjecucion:
     def __init__(self):
         self.ok = False
@@ -871,6 +881,8 @@ class ResultadoEjecucion:
         self.impresiones = []      # v3.9: lo que mandó a imprimir el paso «Imprimir»: [{archivo, impresora}]
         self.carpetas = []         # v3.9: carpetas donde se guardaron archivos (la primera, la del primer periodo)
         self.sin_imprimir = []     # v3.9: «Imprimir los PDF…»: los PDF que no se pudieron imprimir [(archivo, motivo)]
+        self.ventana_cerrada = False  # v4.2: se paró porque alguien cerró la ventana del navegador
+        self.reintento = []        # v4.2: lo que faltó (ver webbot/reintento.py); [] si salió bien
 
     def resumen(self):
         if self.ok:
@@ -912,6 +924,8 @@ class ResultadoEjecucion:
                     else "%d carpetas (la primera: %s)" % (len(self.carpetas), self.carpetas[0]))
             return txt
         if self.detenido:
+            if self.ventana_cerrada:
+                return "Detenido: se cerró la ventana del navegador en el paso %s" % (self.paso_fallido or "?")
             return "Detenido por el usuario en el paso %s" % (self.paso_fallido or "?")
         return "Error en el paso %s: %s" % (self.paso_fallido, self.error)
 
@@ -1080,6 +1094,13 @@ class Ejecutor:
         self._lista = None
         self._k_lista = None            # el «para cada opción» de la lista (el primero del reporte)
         self._pase = 0                  # el pase (día / periodo) en curso, para la lista
+        # v4.2 «Reintentar lo que faltó»: los pases (días / periodos), cómo acabó cada uno y, de la lista «para cada
+        # opción» de fuera, las opciones que aún faltan en cada pase (ver webbot/reintento.py)
+        self._pases = [None]
+        self._modo_pases = None
+        self._estados_pase = {}
+        self._restantes = {}
+        self._prof_bucle = 0
         self._notificar = notificar
         self.reporte_id = reporte_id
         self._rechazo_previo = None
@@ -4062,6 +4083,16 @@ class Ejecutor:
             if sin_clave:
                 raise ErrorPaso("Faltan contraseñas guardadas: %s (botón «Contraseñas»)" % ", ".join(sin_clave))
             self._con_navegador()
+        except NavegadorCerrado as e:           # v4.2: antes de Detenido (no es ese botón)
+            if e.por_usuario:
+                res.detenido = True
+                res.ventana_cerrada = True
+                self._log("Se cerró la ventana del navegador: se para aquí. Lo que faltó se puede seguir con "
+                          "«Reintentar lo que faltó» (Historial).")
+            else:
+                res.ok = False
+                res.error = str(e)
+                self._log("ERROR: %s" % res.error)
         except Detenido:
             res.detenido = True
             self._log("Detenido por el usuario.")
@@ -4076,6 +4107,7 @@ class Ejecutor:
         finally:
             if self._lista is not None:
                 self._lista.cerrar(detenido=res.detenido, error=res.error)
+            self._apuntar_lo_que_falta(res)
             self._log("Resultado: %s" % res.resumen())
             self._archivo_log.close()
             self._archivo_log = None
@@ -4087,6 +4119,46 @@ class Ejecutor:
             return True
         except secretos.ErrorSecreto:
             return False
+
+    def _apuntar_lo_que_falta(self, res):
+        """v4.2: si no salió bien, qué quedó sin hacer (para «Reintentar lo que faltó»).  No al leer o mapear la página
+        (`hasta`): eso no descarga nada."""
+        if res.ok or self.hasta is not None:
+            res.reintento = []
+            return
+        try:
+            from . import reintento as mod_reintento
+            res.reintento = mod_reintento.construir(self._pases, self._estados_pase, self._restantes, self._modo_pases)
+        except Exception as e:     # noqa: BLE001 (apuntarlo nunca debe estropear el resultado)
+            res.reintento = []
+            self._log("(no se pudo apuntar lo que faltó: %s)" % type(e).__name__)
+            return
+        if res.reintento:
+            from . import reintento as mod_reintento
+            self._log("Lo que faltó (se puede reintentar solo eso): %s" % self._limpiar(
+                mod_reintento.describir(res.reintento)))
+
+    def _navegador_cerrado(self):
+        """v4.2: ¿ya no queda ninguna pestaña abierta (se cerró la ventana o el navegador)?"""
+        ctx = self._ctx
+        if ctx is None:
+            return False
+        try:
+            return not any(not pg.is_closed() for pg in ctx.pages)
+        except Exception:      # noqa: BLE001 (el navegador ya no contesta)
+            return True
+
+    def _si_se_cerro(self, indice):
+        """v4.2: un paso falló: si es porque ya no hay navegador, se para todo (sin seguir fallando paso a paso)."""
+        if not self._navegador_cerrado():
+            return
+        self.resultado.paso_fallido = indice
+        if self.oculto:
+            texto = ("El navegador se cerró de repente en el paso %d (nadie lo cerró: estaba en segundo plano)" % indice)
+            self.progreso(indice - 1, "error", texto)
+            raise NavegadorCerrado(False, texto)
+        self.progreso(indice - 1, "error", "se cerró la ventana del navegador")
+        raise NavegadorCerrado(True, "Se cerró la ventana del navegador")
 
     def _con_navegador(self):
         from playwright.sync_api import Error as ErrorPW
@@ -4121,6 +4193,9 @@ class Ejecutor:
                 res.periodos = list(periodos) if por_periodos else []
                 if por_periodos and len(periodos) > 1 and not mod_flujo.carpeta_por_periodo(self.flujo.opciones):
                     self._nombres_por_periodo()      # (con una carpeta por periodo no hace falta: no se pisan)
+                self._pases = list(periodos) or [None]                  # v4.2: para «Reintentar lo que faltó»
+                self._modo_pases = None if not periodos else (
+                    (self.flujo.opciones.get("repetir_dias") or {}).get("modo") if por_periodos else "dias")
                 self._crear_lista(periodos, por_periodos)
                 for n, periodo in enumerate(periodos or [None], 1):
                     self._pase = n - 1
@@ -4141,6 +4216,7 @@ class Ejecutor:
                     if sin_bucle:
                         self._lista.empezar(self._pase)
                     bien = self._recorrer(res, pausa)
+                    self._estados_pase[self._pase] = bool(bien)
                     if sin_bucle:
                         self._lista.terminar(bien, res.error)
                     if not bien:
@@ -4237,6 +4313,7 @@ class Ejecutor:
             except (ErrorPaso, plantillas.ErrorPlantilla, secretos.ErrorSecreto, ErrorPW) as e:
                 dur = time.monotonic() - inicio
                 motivo = self._limpiar(_primeras_lineas(e))
+                self._si_se_cerro(i)                        # v4.2: sin navegador no se sigue
                 if paso.opcional:
                     res.omitidos += 1
                     self._log("    OMITIDO (opcional, %.1f s): %s" % (dur, motivo))
@@ -4409,6 +4486,13 @@ class Ejecutor:
     def _bucle_de_opciones(self, res, pausa, k, cuerpo):
         """El paso `k` («para cada opción») y los pasos (k, cuerpo) una vez por opción.  Si una opción falla se apunta y
         se sigue con la siguiente; False solo si fallan todas."""
+        self._prof_bucle += 1               # v4.2: 1 = la lista de fuera (la que se apunta para reintentar)
+        try:
+            return self._un_bucle_de_opciones(res, pausa, k, cuerpo, self._prof_bucle == 1)
+        finally:
+            self._prof_bucle -= 1
+
+    def _un_bucle_de_opciones(self, res, pausa, k, cuerpo, de_fuera):
         original = self.flujo.pasos[k]
         que = original.nombre_objetivo() or "la lista"
         primera = None
@@ -4440,6 +4524,11 @@ class Ejecutor:
                 lista.fallo_pase(self._pase, res.error)
             return False
         total = len(objetivos)
+        # v4.2: lo que falta de la lista de fuera: todas al empezar; cada una sale cuando termina bien (con sus listas
+        # interiores bien).  Si se para a medias (Detener, ventana cerrada…), quedan la de ahora y las siguientes.
+        quedan = list(objetivos)
+        if de_fuera:
+            self._restantes[self._pase] = {"paso": k, "lista": que.strip("«»"), "opciones": quedan}
         if lista is not None:
             lista.opciones_leidas(self._pase, objetivos)
         self._log("    Para cada opción de %s: %s: %s" % (
@@ -4453,6 +4542,7 @@ class Ejecutor:
             self.progreso(-1, "dia", aviso)
             if lista is not None:
                 lista.empezar(self._pase, texto)
+            fallos_antes = len(self._fallos_bucle)
             if n == 1 and primera == texto:
                 ok = True                                   # ya se eligió en la primera vuelta
             else:
@@ -4462,6 +4552,8 @@ class Ejecutor:
                 ok = self._con_sufijo(k, cuerpo, texto, lambda: self._recorrer_con_opciones(res, pausa, k + 1, cuerpo))
             if ok:
                 bien.append(texto)
+                if len(self._fallos_bucle) == fallos_antes and texto in quedan:
+                    quedan.remove(texto)            # v4.2: hecha del todo (sin fallos en las listas de dentro)
                 if lista is not None:
                     lista.terminar(True)
                 continue

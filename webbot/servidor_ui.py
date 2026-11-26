@@ -17,6 +17,10 @@ directas al Administrador de credenciales: nunca se guardan en la base de datos 
 v4.0: «Recibir los errores de otras computadoras» abre un SEGUNDO servidor, aparte de este y con sus propias reglas
 (solo la red local, con clave, solo `POST /api/errores`): está todo en `webbot/puente.py`.  Este servidor sigue
 escuchando únicamente en 127.0.0.1.
+
+v4.1: «Enviar a InvScan» (`webbot/invscan.py`): `/api/invscan` (el estado, de solo lectura, y «Enviar ahora»), la
+casilla de cada reporte (en sus opciones: `enviar_invscan`) y de cada Página (`/api/paginas/<id>/invscan`).  Todo eso
+solo se ve si en este equipo está puesta la conexión (`invscan_conexion.json`); no hay ningún campo para escribirla.
 """
 
 import datetime
@@ -203,6 +207,8 @@ class Aplicacion:
         # None/False = NO se reintenta la cola en segundo plano: solo la aplicación de verdad (`abrir_aplicacion`) lo
         # enciende.  Así ninguna prueba abre una conexión a otra computadora.
         self.reenvio_activo = False
+        self.invscan_reenviador = None     # v4.1: el hilo que manda a InvScan lo que espera (solo la aplicación de verdad)
+        self.invscan_hilo_tarea = None
 
     # ----------------------------------------------------------- utilidades
     def _oculto(self, ver):
@@ -341,6 +347,7 @@ class Aplicacion:
                 "guia_pendiente": bool(self.guia_al_abrir and not self.almacen.ajustes().get("guia_vista")),
                 "descargas": self.descargas,
                 "errores_otros": self.almacen.errores_sin_leer(),      # v4.0: fallos de otros equipos sin ver
+                "invscan": self._invscan_activo(),                    # v4.1: ¿está puesta la conexión con InvScan?
                 "actualizacion": self.actualizador.estado() if self.actualizador is not None else None}
 
     # ------------------------------------------------------- v3.9: actualizaciones
@@ -727,6 +734,8 @@ class Aplicacion:
         imprime = mod_flujo.imprimir_pdf(fl.opciones)["activo"]
         if imprime:
             partes.append("imprime")
+        if self._invscan_activo() and self._invscan_de(fl.opciones)["activo"]:      # v4.1
+            partes.append("se envía a InvScan")
         return {"activo": est["modo"] != "no" or bool(est["otro"]), "dia": est["dia"], "hora": est["hora"],
                 "modo": est["modo"], "dia_semana": est["dia_semana"], "otro": est["otro"], "imprime": imprime,
                 "texto": " · ".join(partes)}
@@ -1477,6 +1486,8 @@ class Aplicacion:
                     archivos += res.archivos
                 else:
                     errores.append("%s: %s" % (etiqueta, res.resumen()))
+                if res.detenido:            # v4.2: «Detener» o se cerró la ventana: no se abre otra para la siguiente
+                    break
             hechas = bien + len(errores)
             if n == 1:
                 return bien == 1, (errores[0] if errores else "Descargado con los filtros elegidos" +
@@ -2620,7 +2631,14 @@ class Aplicacion:
                 "problemas": mod_paginas.validar(data), "historial": alm.historial(pagina_id=pid, limite=10),
                 "tipos_accion": mod_paginas.TIPOS_ACCION, "max_sin_confirmar": mod_paginas.MAX_SIN_CONFIRMAR,
                 "max_ejecuciones": mod_paginas.MAX_EJECUCIONES, "carpeta": self._carpeta_descargas(data),
-                "plantilla_vista": mod_paginas.plantilla_archivo(data)}
+                "plantilla_vista": mod_paginas.plantilla_archivo(data),
+                "invscan": self._invscan_de(data.get("opciones"))}
+
+    def _invscan_de(self, opciones):
+        """v4.1: la casilla «Enviar a InvScan» de un reporte o una Página: {visible, activo} (visible solo si la
+        conexión está puesta en este equipo)."""
+        from . import invscan as mod_invscan
+        return {"visible": self._invscan_activo(), "activo": mod_invscan.marcado(opciones)}
 
     def _carpeta_descargas(self, data=None):
         carpeta_d = self.carpeta_descargas or ((data or {}).get("opciones") or {}).get("carpeta_descargas") or \
@@ -2805,6 +2823,18 @@ class Aplicacion:
                 return self._vista_pagina(pid)
             if accion == "programar":
                 return self._programar_pagina(pid, fila, data, datos, vigilar=False)
+            if accion == "invscan":                          # v4.1: «Enviar a InvScan» (lo que baje esta Página)
+                from . import invscan as mod_invscan
+                if not self._invscan_activo():
+                    raise ErrorApi("InvScan no está configurado en esta computadora.", 404)
+                ops = dict(data.get("opciones") or {})
+                if datos.get("activo") is True:
+                    ops[mod_invscan.OPCION] = True
+                else:
+                    ops.pop(mod_invscan.OPCION, None)
+                data["opciones"] = ops
+                mod_paginas._guardar_data(alm, pid, fila, data)
+                return {"ok": True, "invscan": self._invscan_de(ops)}
             if accion == "vigilancia":
                 return self._api_vigilancia_pagina(pid, fila, data, metodo, sub, datos)
         except mod_paginas.ErrorPagina as e:
@@ -3505,6 +3535,10 @@ class Aplicacion:
         e = self.almacen.ejecucion(int(partes[0]))
         if e is None:
             raise ErrorApi("No existe esa ejecución", 404)
+        if len(partes) > 1 and partes[1] == "reintentar":          # v4.2 «Reintentar lo que faltó»
+            if metodo != "POST":
+                raise ErrorApi("Usa POST para reintentar", 405)
+            return self._lanzar_reintento(e).a_dict()
         que = partes[1] if len(partes) > 1 else "registro"
         ruta = e.get("registro" if que == "registro" else "captura") or ""
         base = os.path.abspath(self.carpeta_registros)
@@ -3516,6 +3550,68 @@ class Aplicacion:
                 return {"texto": f.read()[-200000:], "ruta": ruta}
         with open(ruta, "rb") as f:
             return ("image/png", f.read())
+
+    def _lanzar_reintento(self, e):
+        """v4.2: vuelve a ejecutar SOLO lo que faltó en la ejecución `e` (las opciones que fallaron o a las que no llegó,
+        los meses que no se hicieron…), en un solo navegador por tanda.  El reporte guardado no cambia."""
+        from . import reintento as mod_reintento
+        rid = e.get("reporte_id")
+        if rid is None:
+            raise ErrorApi("Solo se puede reintentar lo que faltó de un reporte")
+        plan = mod_reintento.de_texto(e.get("reintento"))
+        if not plan:
+            raise ErrorApi("De esa ejecución no queda nada pendiente")
+        try:
+            fl = self.almacen.cargar_flujo(rid)
+        except (ErrorAlmacen, ErrorFlujo) as ex:
+            raise ErrorApi("No se pudo abrir el reporte: %s" % ex, 404)
+        try:
+            tandas = mod_reintento.flujos(fl, plan)
+        except mod_reintento.ErrorReintento as ex:
+            raise ErrorApi(str(ex))
+        que = mod_reintento.describir(plan)
+        eid = int(e["id"])
+
+        def trabajo(t):
+            n = len(tandas)
+            t.total = n if n > 1 else len(fl.pasos)
+            bien, archivos, errores = 0, [], []
+            try:
+                for k, tanda in enumerate(tandas, 1):
+                    if t.detener.is_set():
+                        break
+                    if n > 1:
+                        self.eventos.emitir("lote", n=k, total=n, nombre=tanda["texto"], fase="inicio", estado="en_curso")
+                    self._log("=== Reintentar «%s» (%d de %d): %s ===" % (fl.nombre, k, n, tanda["texto"]))
+                    ej = self.crear_ejecutor(t, tanda["flujo"], rid, dias=tanda["dias"])
+                    res = ej.ejecutar()
+                    try:
+                        self.almacen.registrar_resultado(rid, res)
+                    except Exception:      # noqa: BLE001
+                        pass
+                    self.eventos.emitir("resultado", trabajo=t.id, reporte_id=rid, ok=res.ok, resumen=res.resumen(),
+                                        registro=res.ruta_log, captura=res.ruta_captura, archivos=res.archivos)
+                    if res.ok:
+                        bien += 1
+                        archivos += res.archivos
+                    else:
+                        errores.append(res.resumen())
+                    if res.detenido:
+                        break
+            finally:
+                # lo que siga faltando ya lo lleva la ejecución nueva: la vieja deja de ofrecer «Reintentar»
+                try:
+                    self.almacen.quitar_reintento(eid)
+                except Exception:          # noqa: BLE001
+                    pass
+            txt = "Reintento de «%s» (%s): %s" % (fl.nombre, que, "todo bien" if bien == n else
+                                                  "%d de %d bien" % (bien, n) if n > 1 else "no salió bien")
+            if archivos:
+                txt += "; archivos: " + ", ".join(os.path.basename(a) for a in archivos)
+            if errores:
+                txt += "; " + " | ".join(errores[:2])
+            return bien == n, txt
+        return self.lanzar("ejecutar", "Reintentar lo que faltó de «%s»" % fl.nombre, trabajo, reporte_id=rid)
 
     # ------------------------------------------------- v4.0: errores de otras computadoras
     def _estado_errores(self):
@@ -3531,6 +3627,8 @@ class Aplicacion:
                 "direccion": r.url if r is not None else "",
                 "clave": self.almacen.clave("recibir"),          # se ENSEÑA: el usuario la copia en los otros equipos
                 "direcciones": mod_puente.direcciones_de_este_equipo(),
+                "recomendada": mod_puente.recomendada(mod_puente.direcciones_de_este_equipo()),     # v4.2
+                "elegida": a.get("recibir_direccion") or "",                                         # v4.2 («» = auto)
                 "error": self.error_receptor,
             },
             "enviar": {
@@ -3557,8 +3655,13 @@ class Aplicacion:
                 mod_avisos.avisar(self.almacen, "error_otro_equipo",
                                   "Falló «%s» en %s" % (d.get("reporte") or "un reporte", d.get("equipo") or "otro equipo"),
                                   (d.get("mensaje") or "")[:300], {"equipo": d.get("equipo") or ""})
+        # v4.2: la dirección elegida a mano en Ajustes, si este equipo todavía la tiene (si cambió de red, la automática)
+        elegida = a.get("recibir_direccion") or ""
+        if elegida and elegida not in mod_puente.direcciones_de_este_equipo():
+            print("[puente] la dirección elegida (%s) ya no es de este equipo: se usa la automática" % elegida, flush=True)
+            elegida = ""
         try:
-            self.receptor = mod_puente.Receptor(self.almacen, clave, puerto=a.get("recibir_puerto"),
+            self.receptor = mod_puente.Receptor(self.almacen, clave, puerto=a.get("recibir_puerto"), direccion=elegida,
                                                 al_llegar=al_llegar,
                                                 apuntar=lambda t: print(t, flush=True))
         except mod_puente.ErrorPuente as e:
@@ -3586,6 +3689,72 @@ class Aplicacion:
             except Exception:              # noqa: BLE001
                 pass
             self.receptor = None
+
+    # ------------------------------------------------- v4.1: «Enviar a InvScan»
+    @staticmethod
+    def _invscan_activo():
+        from . import invscan as mod_invscan
+        try:
+            return mod_invscan.activo()
+        except Exception:              # noqa: BLE001
+            return False
+
+    def _api_invscan(self, metodo, partes, datos, q):
+        """El envío a InvScan.  Sin la conexión puesta en este equipo: {"activo": false} (la interfaz no enseña nada).
+
+        GET  invscan        → el estado: «conectado como …», último envío, cuántos esperan, último problema
+        POST invscan/enviar → «Enviar ahora»: manda lo que espera (también lo que estaba en pausa) y el latido"""
+        from . import invscan as mod_invscan
+        sub = partes[0] if partes else ""
+        if sub == "" and metodo == "GET":
+            return mod_invscan.estado(self.almacen)
+        if sub == "enviar" and metodo == "POST":
+            if not mod_invscan.activo():
+                raise ErrorApi("InvScan no está configurado en esta computadora.", 404)
+            res = mod_invscan.ciclo(self.almacen, forzar=True, plazo=time.monotonic() + 120)
+            if res["enviados"] or res["problemas"]:
+                texto = "%d archivo(s) entregado(s) a InvScan%s." % (
+                    res["enviados"], (", %d con problema" % res["problemas"]) if res["problemas"] else "")
+            elif res["motivo"]:
+                texto = res["motivo"]
+            elif res["latido_ok"]:
+                texto = "No había nada esperando. " + res["latido"]
+            else:
+                texto = res["latido"]
+            return dict(mod_invscan.estado(self.almacen), ok=bool(res["latido_ok"] and not res["motivo"]),
+                        resultado=texto)
+        raise ErrorApi("Acción no válida", 404)
+
+    def arrancar_invscan(self, ejecutor_tareas=None):
+        """(Solo la aplicación de verdad.)  Si la conexión con InvScan está puesta: el hilo que manda lo que espera y,
+        en segundo plano, la tarea de Windows «Enviar a InvScan» (cada 15 min; se crea o se actualiza sola).  Si no
+        está puesta y la tarea la había creado Bot Web, se quita."""
+        from . import invscan as mod_invscan
+        con, problema = mod_invscan.leer_conexion()
+        if problema:
+            print("[invscan] %s" % problema, flush=True)
+
+        def tarea():
+            try:
+                db = None if os.path.abspath(self.almacen.ruta) == os.path.abspath(
+                    os.path.join(RAIZ, "datos", "bot.db")) else self.almacen.ruta
+                mod_invscan.asegurar_tarea(self.almacen, ejecutor=ejecutor_tareas, db=db)
+            except Exception as e:     # noqa: BLE001
+                print("[invscan] no se pudo crear la tarea «%s»: %s" % (mod_invscan.NOMBRE_TAREA, e), flush=True)
+            finally:
+                try:
+                    self.almacen.liberar_hilo()
+                except Exception:      # noqa: BLE001
+                    pass
+        hilo = threading.Thread(target=tarea, name="invscan-tarea", daemon=True)
+        hilo.start()
+        self.invscan_hilo_tarea = hilo
+        if con is None:
+            return None
+        print("[invscan] se manda a InvScan (%s) como «%s»" % (mod_invscan.servidor_de(con), con["equipo"]), flush=True)
+        if self.invscan_reenviador is None:
+            self.invscan_reenviador = mod_invscan.Reenviador(self.almacen).arrancar()
+        return self.invscan_reenviador
 
     def _api_errores(self, metodo, partes, datos, q):
         """Los fallos que llegan de otras computadoras y los ajustes del puente.
@@ -3623,7 +3792,13 @@ class Aplicacion:
             puerto = int(datos.get("puerto") or mod_puente.PUERTO_DEFECTO)
             if not 1024 <= puerto <= 65535:
                 raise ErrorApi("El puerto tiene que estar entre 1024 y 65535.")
-            self.almacen.guardar_ajustes({"recibir_errores": bool(datos.get("activo")), "recibir_puerto": puerto})
+            cambios = {"recibir_errores": bool(datos.get("activo")), "recibir_puerto": puerto}
+            if "direccion" in datos:                         # v4.2: elegir la dirección a mano («» = automática)
+                direccion = str(datos.get("direccion") or "").strip()
+                if direccion and direccion not in mod_puente.direcciones_de_este_equipo():
+                    raise ErrorApi("«%s» no es una dirección de red de esta computadora." % direccion)
+                cambios["recibir_direccion"] = direccion
+            self.almacen.guardar_ajustes(cambios)
             if not self.almacen.clave("recibir"):
                 self.almacen.guardar_clave("recibir", mod_puente.clave_nueva())
             fallo = self.encender_receptor()
@@ -3890,6 +4065,10 @@ def abrir_aplicacion(args):
         print("[puente] no se pudo recibir los errores de otros equipos: %s" % fallo, flush=True)
     app.reenvio_activo = True
     app.arrancar_reenvio()
+    app.arrancar_invscan()                                # v4.1: solo hace algo si la conexión con InvScan está puesta
+    # v4.2: avisa ANTES si a un reporte programado le falta (o le rechazaron) una contraseña
+    from . import revisar_accesos as mod_revisar_accesos
+    revisor_accesos = mod_revisar_accesos.Revisor(almacen, registrar=lambda t: print(t, flush=True)).iniciar()
     app.precargar_tareas()
     srv = ServidorUI(app, puerto=getattr(args, "puerto", 0)).iniciar()
     url = srv.url_con_token("reportes" if ids else "inicio")
@@ -3918,6 +4097,9 @@ def abrir_aplicacion(args):
         app.actualizador.parar()
     if app.reenviador is not None:          # v4.0
         app.reenviador.parar()
+    if app.invscan_reenviador is not None:  # v4.1
+        app.invscan_reenviador.parar()
+    revisor_accesos.parar()                 # v4.2
     app.apagar_receptor()
     app.detener()
     srv.parar()

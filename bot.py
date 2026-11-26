@@ -14,6 +14,7 @@ Uso:
                                                          (3.2) una Página guardada, sin ventana
     python bot.py --correo-id 2 [--oculto|--visible]     (3.4) revisa una búsqueda de correo («Correo»)
     python bot.py --correos                              (3.4) todas las búsquedas de correo activas
+    python bot.py --invscan                              (4.1) manda a InvScan lo que espera en la cola y sale
     python bot.py --id 3 --sin-ventana --aviso-antes 5 --avisar-inicio --avisar-fin --ventanita
                                                          (3.7) avisa 5 min antes, al empezar y al terminar, con la
                                                          ventanita de progreso (lo ponen las tareas de Windows)
@@ -102,6 +103,11 @@ def analizar_argumentos(argv=None):
     p.add_argument("--avisar-fin", action="store_true", help="(3.7) notificación de Windows al terminar, con el resultado")
     p.add_argument("--ventanita", action="store_true", help="(3.7) ventanita con la barra de progreso y «Detener»")
     p.add_argument("--ventanita-de", type=int, metavar="N", help=argparse.SUPPRESS)      # (3.7) la ventanita en sí
+    p.add_argument("--invscan", action="store_true",
+                   help="(4.1) manda a InvScan los archivos que esperan en la cola, avisa de que sigue vivo y sale "
+                        "(lo ejecuta la tarea de Windows «Enviar a InvScan» cada 15 minutos)")
+    p.add_argument("--invscan-tarea", action="store_true",
+                   help="(4.1) crea o actualiza la tarea de Windows «Enviar a InvScan» (si la conexión está puesta) y sale")
     p.add_argument("--smoke-web", action="store_true",
                    help="arranca la interfaz nueva con una base de datos temporal, la carga oculta y sale")
     p.add_argument("--puerto", type=int, default=0, help="puerto de la interfaz nueva (por defecto, uno libre)")
@@ -167,8 +173,15 @@ def carpeta_flujos_de(args):
 
 
 def abrir_almacen(args):
-    """La base de datos de reportes (`--db` o datos/bot.db)."""
-    return Almacen(os.path.abspath(args.db) if getattr(args, "db", None) else None)
+    """La base de datos de reportes (`--db` o datos/bot.db).  v4.1: si en este equipo está puesta la conexión con
+    InvScan, lo que bajen los reportes marcados con «Enviar a InvScan» va a su cola (si no, no se engancha nada)."""
+    alm = Almacen(os.path.abspath(args.db) if getattr(args, "db", None) else None)
+    try:
+        from webbot import invscan
+        invscan.enganchar(alm)
+    except Exception:              # noqa: BLE001 (InvScan nunca impide abrir la base de datos)
+        pass
+    return alm
 
 
 def migrar_flujos_antiguos(almacen, args):
@@ -485,6 +498,20 @@ def ejecutar_sin_ventana(args):
                 print(res.resumen(), file=sys.stderr, flush=True)
             print("Registro: %s" % res.ruta_log)
             todo_bien = todo_bien and res.ok
+        # v4.2: si es la tarea programada de este reporte y falló, se vuelve a intentar SOLO lo que faltó, un rato después
+        if reporte_id is not None and not args.filtro and not todo_bien and not detener.is_set():
+            def crear(flujo_n, dias):
+                return Ejecutor(
+                    flujo_n, carpeta_perfil=carpeta_perfil_de(flujo, args, reporte_id), carpeta_registros=registros,
+                    carpeta_descargas=descargas, oculto=not args.visible, lento=args.lento, variables=variables,
+                    log=lambda linea: print(linea, flush=True), detener=detener, accesos=accesos, pedir_acceso=None,
+                    reporte_id=reporte_id, dias=dias, progreso=_progreso_de(args, flujo_n, {}))
+            try:
+                res, todo_bien = reintentar_programado(args, almacen, flujo, reporte_id, res, detener, crear)
+            except KeyboardInterrupt:
+                detener.set()
+                print("Interrumpido.", file=sys.stderr)
+                return 1
         # v3.9: «Al terminar, ejecutar…»: los reportes encadenados, uno tras otro (sin repetir ninguno: sin círculos)
         if reporte_id is not None and not args.filtro and not detener.is_set():
             try:
@@ -504,6 +531,80 @@ def ejecutar_sin_ventana(args):
     finally:
         if almacen is not None:
             almacen.cerrar()
+
+
+def reintentos_de(args, almacen, reporte_id):
+    """v4.2: (veces, minutos) de «si una tarea programada falla, volver a intentarlo» para este reporte, o (0, 0) si no
+    toca: solo cuando el reporte tiene su tarea programada (así una prueba o un uso a mano no se queda esperando)."""
+    if almacen is None or reporte_id is None or getattr(args, "filtro", None):
+        return 0, 0
+    try:
+        if almacen.programacion("reporte:%d" % int(reporte_id)) is None:
+            return 0, 0
+        a = almacen.ajustes()
+        veces = max(0, min(5, int(a.get("reintentos_programados") or 0)))
+        minutos = max(1, min(240, int(a.get("minutos_reintento") or 15)))
+    except (sqlite3.Error, TypeError, ValueError):
+        return 0, 0
+    return (veces, minutos) if veces else (0, 0)
+
+
+def reintentar_programado(args, almacen, flujo, reporte_id, res, detener, crear, esperar=None):
+    """v4.2: la tarea programada falló: espera y vuelve a ejecutar SOLO lo que faltó (las opciones que fallaron, los
+    meses que no se hicieron…), hasta `reintentos_programados` veces.  No lo hace si lo paró el usuario ni si el fallo es
+    de contraseñas (se volvería a rechazar).  `crear(flujo, dias)` hace el ejecutor; `esperar(segundos)` → True si hay
+    que parar (por defecto, `detener.wait`).  Devuelve (último resultado, todo_bien)."""
+    from webbot import reintento as mod_reintento
+    veces, minutos = reintentos_de(args, almacen, reporte_id)
+    esperar = esperar or detener.wait
+    intento = 0
+    todo = bool(res is not None and res.ok)
+    while intento < veces and mod_reintento.es_reintentable(res) and not detener.is_set():
+        intento += 1
+        que = mod_reintento.describir(res.reintento)
+        print("Se volverá a intentar lo que faltó (%s) dentro de %d minuto%s (intento %d de %d)." % (
+            que, minutos, "" if minutos == 1 else "s", intento, veces), flush=True)
+        if esperar(minutos * 60):
+            break
+        try:
+            tandas = mod_reintento.flujos(flujo, res.reintento)
+        except mod_reintento.ErrorReintento as e:
+            print("No se puede reintentar: %s" % e, file=sys.stderr, flush=True)
+            break
+        anterior = almacen.ultima_ejecucion_id(reporte_id)
+        resultados, falta = [], []
+        for tanda in tandas:
+            if detener.is_set():
+                break
+            print("=== Reintento %d de %d: %s ===" % (intento, veces, tanda["texto"]), flush=True)
+            r = crear(tanda["flujo"], tanda["dias"]).ejecutar()
+            _anotar(args, r)
+            try:
+                almacen.registrar_resultado(reporte_id, r)
+            except sqlite3.Error:
+                pass
+            if not r.ok and r.error:
+                print(r.resumen(), file=sys.stderr, flush=True)
+            print("Registro: %s" % r.ruta_log)
+            resultados.append(r)
+            if not r.ok:
+                falta += list(r.reintento or [])
+            if r.detenido:
+                break
+        if anterior is not None:
+            try:
+                almacen.quitar_reintento(anterior)       # lo que siga faltando lo lleva la ejecución nueva
+            except sqlite3.Error:
+                pass
+        if not resultados:
+            break
+        if all(r.ok for r in resultados) and len(resultados) == len(tandas):
+            print("Reintento %d: ahora sí, todo bien." % intento, flush=True)
+            return resultados[-1], True
+        res = next((r for r in resultados if not r.ok), resultados[-1])
+        res.reintento = falta
+        todo = False
+    return res, todo
 
 
 def crear_ejecutor_cli(args, almacen, variables, registros, descargas, detener=None, log=None):
@@ -2839,16 +2940,19 @@ def principal(argv=None):
         from webbot import ventanita
         return ventanita.principal(os.path.abspath(args.db) if args.db else mod_almacen.ruta_por_defecto(),
                                    args.ventanita_de)
+    if args.invscan or args.invscan_tarea:                     # v4.1: «Enviar a InvScan»
+        return invscan_sin_ventana(args)
     if args.correo_id or args.correos:                         # v3.4: búsquedas de correo
         return _con_seguimiento(args, revisar_correo_sin_ventana)
     if args.vigilancia_id is not None:                        # v3.3: una vigilancia por su número
-        return _con_seguimiento(args, vigilar_sin_ventana)
+        return _y_enviar(_con_seguimiento(args, vigilar_sin_ventana))
     if args.pagina or args.pagina_id is not None:              # v3.2: Páginas
-        return _con_seguimiento(args, vigilar_pagina_sin_ventana if args.vigilar else ejecutar_pagina_sin_ventana)
+        return _y_enviar(_con_seguimiento(args, vigilar_pagina_sin_ventana if args.vigilar
+                                          else ejecutar_pagina_sin_ventana))
     if args.vigilar:
-        return _con_seguimiento(args, vigilar_sin_ventana)
+        return _y_enviar(_con_seguimiento(args, vigilar_sin_ventana))
     if args.sin_ventana:
-        return _con_seguimiento(args, ejecutar_sin_ventana)
+        return _y_enviar(_con_seguimiento(args, ejecutar_sin_ventana))
     if not args.clasica:
         from webbot import servidor_ui
         return servidor_ui.abrir_aplicacion(args)
@@ -2856,6 +2960,47 @@ def principal(argv=None):
     App(root, args)
     root.mainloop()
     return 0
+
+
+def _y_enviar(codigo):
+    """v4.1: las tareas programadas son procesos cortos.  Antes de salir se espera (con un límite) a que se manden a
+    InvScan los archivos que acaban de bajar; el código de salida es el de la ejecución (InvScan no lo cambia: si no
+    contesta, los archivos se quedan en la cola y los manda la tarea «Enviar a InvScan»)."""
+    try:
+        from webbot import invscan
+        invscan.esperar_envios()
+    except Exception:              # noqa: BLE001
+        pass
+    return codigo
+
+
+def invscan_sin_ventana(args):
+    """--invscan: vacía la cola de InvScan y manda el latido.  --invscan-tarea: crea o actualiza la tarea de Windows.
+    Códigos: 0 = bien; 1 = InvScan no contestó o no se pudo crear la tarea; 2 = InvScan no está configurado aquí."""
+    from webbot import invscan
+    try:
+        almacen = abrir_almacen(args)
+    except (sqlite3.Error, OSError) as e:
+        print("No se pudo abrir la base de datos de reportes: %s" % e, file=sys.stderr)
+        return 1
+    try:
+        if args.invscan_tarea:
+            if not invscan.activo():
+                print("InvScan no está configurado en esta computadora (falta «%s» junto a bot.py): no hace falta "
+                      "la tarea." % invscan.ARCHIVO_CONEXION, flush=True)
+                invscan.asegurar_tarea(almacen)          # (si la había, la quita)
+                return 2
+            try:
+                hecho = invscan.asegurar_tarea(almacen, db=args.db or None)
+            except (programador.ErrorProgramador, OSError) as e:
+                print("No se pudo crear la tarea «%s»: %s" % (invscan.NOMBRE_TAREA, e), file=sys.stderr, flush=True)
+                return 1
+            print("Tarea «%s»: %s." % (invscan.NOMBRE_TAREA, hecho), flush=True)
+            if not args.invscan:
+                return 0
+        return invscan.principal_cli(almacen)
+    finally:
+        almacen.cerrar()
 
 
 def principal_protegido(argv=None):

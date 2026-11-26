@@ -1,8 +1,31 @@
-# Bot Web — descarga automática de reportes (versión 4.0)
+# Bot Web — descarga automática de reportes (versión 4.2)
 
 El bot **abre una página web, repite los pasos que tú le enseñes y descarga el reporte**, sin
 que tengas que estar delante. Puedes verlo trabajar o dejarlo **oculto**, y programarlo para que
 se ejecute solo a una hora. Puedes tener **varios reportes** guardados y ejecutarlos juntos.
+
+**Novedades de la 4.2** (detalles en §30)
+
+* **«Reintentar lo que faltó»** (§30.1): si en una descarga grande (todas las localidades, varios meses) fallan unas
+  pocas o se para a medias, en **Historial** aparece el botón **«Reintentar lo que faltó»**, que vuelve a hacer **solo
+  eso** (debajo dice qué: «Faltó: 2 opciones de «Localidad»: …»). Lo que ya se bajó no se repite.
+* **Si cierras la ventana del navegador, se para enseguida** (§30.2) y lo dice («se cerró la ventana del navegador»),
+  en vez de seguir fallando opción a opción. Lo que faltó se puede seguir con el botón de arriba.
+* **Aviso antes de que falle una contraseña** (§30.3): si a un reporte programado le falta la contraseña (o el usuario),
+  o la página ya la rechazó, la campana y Windows te avisan **antes** del día que le toca, no ese día a la hora.
+* **Las tareas programadas reintentan solas** (§30.4): si fallan (el portal caído un rato…), vuelven a intentar **solo
+  lo que faltó** 15 minutos después, hasta 2 veces (se cambia en Ajustes). No reintentan si falta o se rechazó una
+  contraseña, ni si lo paraste tú.
+* **Elegir la dirección de red** para recibir los errores de otras computadoras (§30.5), cuando esta tiene varias.
+
+**Novedades de la 4.1** (detalles en §29)
+
+* **Enviar a InvScan** (§29): en la computadora que manda los reportes a InvScan (la «PC de la oficina»), cada reporte tiene
+  la casilla **«Enviar a InvScan»**. Lo que baje un reporte marcado se manda **solo** al buzón de InvScan, por la red
+  privada (Tailscale). Si InvScan está apagado, **nada se pierde**: el archivo espera y se manda en cuanto se pueda
+  (también con una tarea de Windows cada 15 minutos). Solo se manda el archivo y el nombre del reporte, **nunca**
+  contraseñas ni nada del navegador. El estado se ve en **Historial › InvScan**, con el botón **«Enviar ahora»**.
+  La conexión viene puesta por quien instala: en las computadoras sin ella no cambia nada.
 
 **Novedades de la 4.0** (detalles en §28)
 
@@ -13,7 +36,7 @@ se ejecute solo a una hora. Puedes tener **varios reportes** guardados y ejecuta
   manda cuando vuelve. Nunca se mandan contraseñas ni usuarios.
 * **Se acabó la ventana negra** (§28.2): ahora se abre con **«Bot Web.vbs»** (o con el acceso directo del escritorio)
   y no aparece ninguna consola. Para **ver los mensajes** cuando algo falla, abre **«iniciar.bat»** como siempre.
-* **Logotipo propio** (§28.3): Bot Web ya tiene su dibujo (la flecha que baja), en la esquina de la ventana, en la
+* **Logotipo propio** (§28.3): Bot Web ya tiene su dibujo (una ventana con la flecha de bajar), en la esquina de la ventana, en la
   pestaña del navegador y en el acceso directo.
 
 **Novedades de la 3.9** (detalles en §27)
@@ -220,9 +243,12 @@ las contraseñas, que están en el Administrador de credenciales de *tu* Windows
   Python escribe en `AppData` se desvía a una carpeta oculta y las descargas no se verían en el Explorador.
 * El registro de la instalación queda en `%USERPROFILE%\BotWeb\instalacion.log`.
 * **Actualizar**: volver a abrir el instalador. Cambia el programa y **conserva** `datos`, `perfiles`, `registros`,
-  `descargas` y `flujos`.
+  `descargas` y `flujos` (y, desde la 4.1, la conexión con InvScan `invscan_conexion.json`, ver §29.5).
+* **La PC que manda a InvScan** (4.1): crea el paquete con `invscan_conexion.json` y pásaselo solo a ella; el instalador
+  deja puesta la tarea «Enviar a InvScan» (§29.5).
 * **Desinstalar**: menú Inicio → Bot Web → **Desinstalar Bot Web** (`Desinstalar Bot Web.cmd`). Quita los accesos
-  directos, las tareas programadas de la carpeta `\BotWeb\` del Programador de tareas y el programa; pregunta aparte
+  directos, las tareas programadas de la carpeta `\BotWeb\` del Programador de tareas (también «Enviar a InvScan») y el
+  programa; pregunta aparte
   si borrar también los datos y las contraseñas guardadas (por defecto **no**). Python no se desinstala.
 * Las tareas programadas creadas en el otro PC usan el `pythonw.exe` de `app\.venv`.
 * Si el otro PC no tiene Chrome, el bot abre Edge (y al revés) y lo anota en el registro con una línea.
@@ -669,6 +695,8 @@ python bot.py --todos --sin-ventana                                   # todos lo
 python bot.py --flujo copia.json --sin-ventana                        # un archivo exportado (.json)
 python bot.py --id 10 --sin-ventana --filtro "Elegir corte=43 - 2026 (02/10/2026 - 08/10/2026)"   # (3.1) otra opción
 python bot.py --id 10 --sin-ventana --filtro "6=43 - 2026 (…)" --filtro "6=42 - 2026 (…)"             # dos descargas
+python bot.py --invscan                                # (4.1) manda a InvScan lo que espera en la cola y sale
+python bot.py --invscan-tarea                          # (4.1) crea o actualiza la tarea «Enviar a InvScan»
 ```
 
 `--reporte`/`--id` con `--ejecutar` también valen con la interfaz nueva (abre la ventana y lo ejecuta).
@@ -695,6 +723,8 @@ python bot.py --id 10 --sin-ventana --filtro "6=43 - 2026 (…)" --filtro "6=42 
 | `--vigilancia-id N` | (3.3) revisa solo la vigilancia número N (aunque esté pausada); es lo que ejecutan las tareas de «Programar en Windows…» de cada vigilancia. Código 2 si no existe |
 | `--smoke-web` | (3.0) arranca la interfaz nueva con una base de datos temporal, la carga en un navegador oculto, recorre todas sus páginas comprobando que no hay errores y sale |
 | `--puerto N`, `--sin-navegador` | (3.0) interfaz nueva: puerto fijo / no abrir la ventana (solo imprime la dirección) |
+| `--invscan` | (4.1) manda a InvScan los archivos que esperan en la cola y el «sigo aquí», y sale. Código 0 = bien, 1 = InvScan no contestó o quedan archivos sin poder mandar, 2 = en esta computadora no está la conexión con InvScan. Lo ejecuta la tarea «Enviar a InvScan» cada 15 minutos |
+| `--invscan-tarea` | (4.1) crea o actualiza la tarea de Windows «Enviar a InvScan» (si la conexión está puesta; si no, código 2). Lo usa el instalador |
 | `--filtro FILTRO=VALOR` | (3.1) solo con un reporte: elige otra opción en un filtro **solo para esta ejecución** (el reporte guardado no cambia). FILTRO = el nombre del filtro como en «Usar filtros» (sin distinguir mayúsculas) o el número de paso (`6` o `paso 6`); VALOR = el texto de la opción, `más reciente`, `primera` o `última` (en las fechas, el texto o plantilla, p. ej. `{ayer:%d/%m/%Y}`). Repetible; el mismo filtro varias veces = una ejecución por valor (el nombre del archivo lleva « - <opción>»). Código 2 si el filtro no existe |
 
 Sin ventana no se puede preguntar nada: si una página pide una contraseña que falta o que rechaza,
@@ -717,12 +747,16 @@ webbot/           flujo.py, plantillas.py, secretos.py, grabador.js, grabador_we
                   accesos.py (datos de acceso por página); 3.0: servidor_ui.py (servidor de la interfaz),
                   mapeador.py + mapeador.js (Mapear página), vigilancia.py, avisos.py (notificaciones);
                   3.1: filtros.py (panel «Usar filtros»); 3.4: horario.py (programación), correo.py +
-                  correo_web.py, correo_outlook.py, correo_gmail.py, correo_imap.py (sección «Correo»)
+                  correo_web.py, correo_outlook.py, correo_gmail.py, correo_imap.py (sección «Correo»);
+                  4.0: puente.py (errores de otras computadoras), consola.py; 4.1: invscan.py («Enviar a InvScan»)
+invscan_conexion.json   (4.1, solo en la PC que manda a InvScan; no está en git) la conexión con InvScan
 datos/bot.db      reportes guardados, papelera, historial de ejecuciones, copias de versiones
                   anteriores (tabla versiones) y accesos por página (sin contraseñas) (SQLite); 3.0:
                   notificaciones, estado de las contraseñas (rechazada / funcionó, sin la contraseña),
                   vigilancias, opciones vistas, mapas de páginas y ajustes; 3.1: opciones de los filtros
-                  (opciones_filtro); 3.4: cuentas de correo, búsquedas de correo y correos ya procesados
+                  (opciones_filtro); 3.4: cuentas de correo, búsquedas de correo y correos ya procesados;
+                  4.1: la cola de InvScan (invscan_salida)
+datos/invscan_salida/   (4.1) las copias de lo descargado que esperan a mandarse a InvScan
 flujos/           solo para importar flujos .json antiguos; _importados/ con los ya importados
 descargas/        archivos descargados (y descargas/grabacion/ con lo bajado al grabar)
 registros/        registros y capturas de error
@@ -856,7 +890,7 @@ crean tareas programadas ni usan el ratón o teclado reales (el «ratón» es el
 `tests/test_gui.py` y `tests/test_gui_v23.py` ejercitan el panel Reportes, guardar/renombrar/papelera,
 la lista de pasos, la pregunta «la página pide iniciar sesión» (hilo de trabajo ↔ ventana), los
 cuadros Accesos y Versiones y la actualización de reportes al abrir, sin interacción humana. En total
-unas **804 pruebas** (4.0); tardan unos **27 minutos**. Ninguna muestra notificaciones de Windows (el notificador es
+unas **840 pruebas** (4.1); tardan unos **28 minutos**. Ninguna muestra notificaciones de Windows (el notificador es
 inyectable y no hace nada mientras se ejecuta `unittest`).
 Las pruebas de la versión 1: `cd version_escritorio` y `python -m unittest discover -s tests`.
 
@@ -2089,3 +2123,193 @@ veces, la clave que no coincide, el tamaño máximo, que por el puente no se pue
 pantallas en un navegador oculto, el arranque sin consola y el logotipo). El receptor de las pruebas escucha en
 127.0.0.1: **ninguna prueba sale a la red**, ni toca la base de datos real, el llavero, las tareas de Windows o una
 impresora.
+
+## 29. Novedades de la 4.1: enviar los reportes a InvScan
+
+### 29.1 Qué hace
+
+Bot Web puede trabajar en otra computadora (por ejemplo la **«PC de la oficina»**) bajando los reportes del ERP, y lo que
+baja tiene que acabar en **InvScan**. Desde la 4.1 no hace falta pasarlo a mano: cada archivo que baja un reporte
+marcado con **«Enviar a InvScan»** se manda solo al **buzón** de InvScan, por la red privada (Tailscale).
+
+* **Dónde se marca**: al abrir un reporte (Reportes › el reporte), justo debajo de «Imprimir los PDF que descargue», está
+  la casilla **«Enviar a InvScan»**. Se marca y se pulsa **Guardar**. Viene **desmarcada**: solo se manda lo que tú
+  marques. En la línea del reporte se ve «· se envía a InvScan».
+* **Páginas**: en cada Página guardada, debajo de **Generar y descargar**, está la misma casilla (se guarda al marcarla).
+* **Cuándo se manda**: nada más terminar **bien** el reporte (también si lo lanza una tarea programada o una
+  vigilancia). Si el reporte baja varios archivos (uno por comercio, por mes…), se manda **cada uno**. Si el reporte
+  falla, no se manda nada.
+* **Solo aparece en la computadora que tiene la conexión con InvScan.** La conexión **viene puesta** por quien instala
+  el bot (no hay que escribir ninguna dirección ni ninguna clave). En una computadora sin ella, Bot Web es exactamente
+  el de siempre: no sale la casilla, ni la tarjeta, ni se crea ninguna tarea.
+
+### 29.2 Qué se manda (y qué no)
+
+**Se manda**: el **archivo descargado**, tal cual, con su nombre; el **nombre del reporte**, y un número de envío (para
+que, si se manda dos veces el mismo, InvScan lo guarde una sola vez). Cada pocos minutos Bot Web manda además un
+«sigo aquí» con la versión de Bot Web, cuántos archivos esperan y los **nombres** de los reportes que tienen el envío
+encendido.
+
+**No se manda nunca**: contraseñas, usuarios, nada del Administrador de credenciales, las cookies o el perfil del
+navegador, los registros, ni ningún otro archivo. La clave de la conexión (el «token») va solo dentro del envío y **no
+se escribe nunca** en ningún registro ni en la base de datos.
+
+### 29.3 Si InvScan está apagado (o no hay red)
+
+**No se pierde nada.** Antes de mandarlo, Bot Web guarda una **copia** del archivo en `datos\invscan_salida\` (así da
+igual que muevas o renombres lo descargado). Si InvScan no contesta, la copia se queda esperando y se vuelve a
+intentar:
+
+* nada más terminar cada reporte;
+* cada pocos minutos mientras Bot Web está abierto;
+* y cada **15 minutos** con la tarea de Windows **«Enviar a InvScan»** (carpeta `BotWeb` del Programador de tareas),
+  aunque Bot Web esté cerrado. Esa tarea la crea Bot Web solo (al instalarlo y al abrirlo) y la quita el desinstalador,
+  como las demás.
+
+En cuanto llega, la copia se borra. Lo que InvScan contesta:
+
+| Lo que pasa | Qué hace Bot Web |
+|---|---|
+| Llegó y se cargó (o ya estaba) | Listo. Se borra la copia. |
+| Llegó, pero InvScan **no pudo cargarlo** (por ejemplo, no es el archivo que espera) | No se vuelve a mandar (mandarlo otra vez no lo arregla). Se avisa con el mensaje de InvScan y la copia se guarda para mirarla. |
+| InvScan no acepta la clave de esta computadora | Se queda esperando, sin insistir cada vez (lo vuelve a probar cada media hora). Se avisa una vez. Hay que revisar la conexión. |
+| InvScan dice que no llega por la red privada | Igual. Mira que **Tailscale** esté encendido y conectado en esta computadora. |
+| El archivo pesa más de 25 MB | No se puede mandar: queda apuntado como problema (InvScan admite hasta 25 MB). |
+| InvScan apagado, sin red, error del servidor | Se queda esperando y se reintenta. |
+
+Para que la cola no crezca sin fin, esperan como mucho 300 archivos (si hubiera más, los más viejos se apartan y quedan
+apuntados como problema) y de los problemas se guardan los últimos 50.
+
+### 29.4 Cómo ver cómo va
+
+En **Historial**, arriba, está la tarjeta **«InvScan»** (solo se ve si la conexión está puesta):
+
+```
+● conectado como PC de la oficina · último envío hoy 10:15 («Inventario 2026-11-24.xlsx») · 0 archivos esperando
+Último problema (ayer 18:02): «Ventas.xlsx» de «Ventas ERP»: No se reconoce el formato…
+Mandan a InvScan: Inventario ERP, Ventas ERP.
+```
+
+El botón **«Enviar ahora»** manda en el momento lo que esté esperando (también lo que estaba en pausa) y dice qué pasó.
+La tarjeta es solo para mirar: no tiene nada que escribir.
+
+### 29.5 La computadora que manda: la conexión
+
+La conexión es el archivo **`invscan_conexion.json`**, junto a `bot.py`:
+
+```
+{"url": "https://invscan-oficina.<red>.ts.net", "token": "…", "equipo": "PC de la oficina"}
+```
+
+* **No está en GitHub** (está en `.gitignore`): lleva el token.
+* El **paquete para compartir** (`instalador/crear_paquete.py`) lo lleva si existe, junto a `bot.py` **o** en la carpeta
+  `instalador\` (si lo pones en `instalador\`, el paquete lo lleva pero **esta** computadora no empieza a mandar). Al
+  crearlo dice si lo lleva. Pásale ese paquete **solo** a la computadora que debe mandar a InvScan.
+* El instalador lo copia, crea la tarea «Enviar a InvScan» y, al **actualizar** (también con el botón «Actualizar»), lo
+  **conserva** (si el bot nuevo trae otro, se queda el nuevo).
+* Sin ese archivo (o si está mal escrito o la dirección no empieza por `https://`) el envío está apagado. Si estaba la
+  tarea, Bot Web la quita al abrirse.
+
+### 29.6 Para los que programan
+
+* `webbot/invscan.py` (nuevo, solo biblioteca estándar): `leer_conexion()` / `conexion()` (el archivo, o
+  `BOTWEB_INVSCAN_CONEXION`; con `unittest` cargado y sin esa variable, nunca), `enganchar(almacen)` (el gancho
+  `Almacen.al_terminar_bien`: copia y encola lo de las ejecuciones buenas de lo marcado y llama a `mandar_pronto`, un hilo
+  con su propia conexión a la base de datos), `vaciar()` (manda la cola; `invscan_tomar` evita que la interfaz y la tarea
+  manden el mismo a la vez), `enviar_archivo()` (multipart hecho a mano: `archivo`, `reporte`, `id`; sin `tipo`),
+  `latido()`, `ciclo()`, `estado()` (la tarjeta), `Reenviador` (cada 3 min con la interfaz abierta),
+  `asegurar_tarea()` (XML del Programador con un disparador «cada 15 min todo el día», con `programador`), `esperar_envios()`
+  y `principal_cli()`.
+* `webbot/almacen.py`: tabla `invscan_salida` (uuid, reporte, nombre, ruta de la copia, tamano, creado, intentos,
+  ultimo_error, enviado_en, estado_servidor, mensaje_servidor, proximo = pausa, bloqueo = «lo está mandando otro»),
+  `encolar_invscan`, `invscan_pendientes`, `invscan_tomar`, `invscan_entregado`, `invscan_fallo`, `invscan_podar`…, y
+  `_avisar_bien` en `registrar_ejecucion` (reportes y Páginas que acaban bien con archivos). La opción va en
+  `flujo.opciones["enviar_invscan"]` (Páginas: `data["opciones"]["enviar_invscan"]`).
+* `bot.py`: `abrir_almacen()` engancha el envío; `--invscan` (vaciar + latido; código 0 bien, 1 InvScan no contestó o
+  quedan archivos, 2 sin conexión) y `--invscan-tarea` (crea o actualiza la tarea; lo llama el instalador). Las
+  ejecuciones sin ventana esperan como mucho 60 s a que salga lo recién bajado (`_y_enviar`); el código de salida es el
+  de la ejecución.
+* `webbot/servidor_ui.py`: `GET /api/invscan`, `POST /api/invscan/enviar`, `POST /api/paginas/<id>/invscan`,
+  `invscan` en `/api/estado` y en la vista de una Página, `arrancar_invscan()` (solo en `abrir_aplicacion`).
+  `ui/app.js`: `casillaInvscan()` y `panelInvscan()`.
+* Instalador: `invscan_conexion.json` en `$Conservar` y `--invscan-tarea` al final; el desinstalador ya quitaba todas las
+  tareas de `\BotWeb\`.
+
+Pruebas: `tests/test_v41_invscan.py` (un InvScan de mentira en 127.0.0.1: la cola con InvScan apagado y la entrega al
+volver, el mismo id dos veces, el 200 con «error» que no se reintenta, 401 / 403 / 413 / 500, el token que no aparece
+en ningún sitio, sin conexión no se ve nada, la casilla de reportes y Páginas, `--invscan`, la tarea con un schtasks
+falso, el multipart leído de vuelta byte a byte y las pantallas en un navegador oculto). **Ninguna prueba sale a la
+red**, ni toca la base de datos real, el llavero o las tareas de Windows.
+
+
+## 30. Novedades de la 4.2: reintentar lo que faltó, ventana cerrada, avisos de contraseñas y reintentos solos
+
+### 30.1 «Reintentar lo que faltó»
+
+Cuando una ejecución no sale bien, Bot Web apunta **qué quedó sin hacer**:
+
+* de una lista con **«todas, una tras otra»** o **«las que marque»**: las opciones que fallaron y, si se paró a medias,
+  la que estaba haciendo y las siguientes (si dentro de una opción falló una lista interior, se repite esa opción
+  entera);
+* de **«Repetir por meses / quincenas / días»**: los meses (o quincenas, o días) que fallaron o a los que no llegó.
+
+En **Historial**, esa ejecución tiene el botón **«Reintentar lo que faltó»** y debajo dice qué falta. Al pulsarlo se
+ejecuta una copia del reporte con la lista puesta en «las que marque» con esas opciones y el mes fijado (el «mes
+anterior» de una tarea programada se queda en ESE mes aunque lo reintentes otro día). **El reporte guardado no
+cambia.** Lo que siga faltando lo lleva la ejecución nueva (y la vieja deja de ofrecer el botón). Si el reporte se ha
+cambiado desde entonces y la lista ya no está en el mismo sitio, lo dice y hay que ejecutarlo entero.
+
+### 30.2 Si se cierra la ventana del navegador
+
+Antes, si se cerraba la ventana del navegador en medio de una descarga grande, el bot seguía intentándolo opción a
+opción y cada una fallaba con «La pestaña 1 ya está cerrada». Ahora:
+
+* con el navegador **a la vista**: se para enseguida, como con «Detener», y dice **«Detenido: se cerró la ventana del
+  navegador»**. Si había varios reportes en cola, los demás no se ejecutan (no se abre otra ventana para el siguiente);
+* con el navegador **oculto** (nadie lo puede cerrar): es un fallo, «El navegador se cerró de repente», y se puede
+  reintentar.
+
+En los dos casos queda apuntado lo que faltó (§30.1).
+
+### 30.3 Aviso antes de que una contraseña haga fallar una tarea programada
+
+Mientras la ventana de Bot Web está abierta (al poco de abrirla y después cada 6 horas), se revisan los reportes que
+tienen **tarea programada**. Si a alguno le falta la contraseña o el usuario de su paso «Iniciar sesión», si la página
+ya rechazó la contraseña guardada, o si falta una contraseña de otro paso ({secreto:…}), aparece un aviso en la
+**campana** y una notificación de Windows (como mucho una vez al día por problema): «Falta la contraseña de
+«portal…» — El reporte programado «X» la necesita y no está guardada: fallará cuando le toque». Al arreglarlo
+(ejecutándolo una vez con la ventana, o en Accesos), el aviso se marca como leído solo. Solo se mira **si existe** la
+contraseña: nunca se lee ni se enseña su valor.
+
+### 30.4 Las tareas programadas reintentan solas
+
+Si la tarea programada de un reporte falla, Bot Web espera un rato y vuelve a intentar **solo lo que faltó** (§30.1).
+En **Ajustes › «Si una tarea programada falla, reintentar»**: cuántas veces (de fábrica, **2**; 0 = no reintentar) y
+cada cuántos minutos (de fábrica, **15**). No se reintenta:
+
+* si lo paraste tú (botón «Detener» o cerrando la ventana);
+* si falta o se rechazó una contraseña (se volvería a rechazar y se podría bloquear la cuenta);
+* si el propio reporte tiene un error (pasos mal puestos…).
+
+Vale también para las tareas que ya tenías programadas: no hace falta volver a programarlas. Solo se hace en la tarea
+programada (si ejecutas el reporte a mano y falla, tienes el botón de §30.1). Cada intento queda en Historial.
+
+### 30.5 Elegir la dirección de red para recibir los errores
+
+Si la computadora principal tiene varias conexiones de red (la de la oficina y otras virtuales, como las de WSL), en
+**Ajustes › Errores de otras computadoras** aparece **«Dirección de red»**: «Automática» elige primero las
+192.168.x.x, después las 10.x.x.x y por último las 172.16–31.x.x (donde suelen estar las virtuales). Si desde las otras
+computadoras no llega nada, elige a mano la de la red de la oficina y escribe la dirección nueva en las demás. Si
+algún día esta computadora ya no tiene la dirección elegida (cambió de red), se usa la automática.
+
+Pruebas: `tests/test_v42_reintentos.py` (el plan de lo que faltó, cinco localidades de verdad en el sitio de prueba
+con dos que fallan y el reintento de esas dos solas, la ventana cerrada a mano y el navegador que se cierra solo, el
+historial y el botón, un lote que no sigue tras cerrar la ventana, los reintentos de la tarea programada con esperas
+falsas, los avisos de contraseñas con un llavero en memoria, la dirección de red y las pantallas en un navegador
+oculto). **Ninguna prueba sale a la red**, ni toca la base de datos real, el llavero o las tareas de Windows.
+
+### 30.6 Para quien toca el código: pruebas rápidas
+
+`python tests/rapidas.py` pasa en unos 3 minutos la mitad de las pruebas (las que no abren el navegador muchas veces),
+para comprobar enseguida un cambio pequeño. **Antes de subir un cambio hay que pasar siempre todas**
+(`python -m unittest discover -s tests`, unos 29 minutos, 876 pruebas en la 4.2).
