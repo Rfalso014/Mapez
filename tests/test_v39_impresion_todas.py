@@ -308,9 +308,10 @@ class TestCadaMes(BaseApi):
         r = self.api("POST", "reportes/%d/cada_mes" % rid,
                      {"todas": True, "fechas": "mes_completo", "dia": 1, "hora": "07:00",
                       "imprimir": {"activo": True, "impresora": "Impresora Oficina"}})
+        fin = datetime.date.today().replace(day=1) - datetime.timedelta(days=1)    # el mes anterior al de hoy
         self.assertEqual(r["cambios"], ["«Localidad»: todas las opciones, una tras otra",
-                                        "paso 3 («Fecha Desde»): inicio del mes anterior · 01/10/2026",
-                                        "paso 4 («Fecha Hasta»): fin del mes anterior · 31/10/2026",
+                                        "paso 3 («Fecha Desde»): inicio del mes anterior · " + fin.strftime("01/%m/%Y"),
+                                        "paso 4 («Fecha Hasta»): fin del mes anterior · " + fin.strftime("%d/%m/%Y"),
                                         "imprimir los PDF en «Impresora Oficina»",
                                         "Cada mes, día 1 a las 07:00"])
         fl = self.alm.cargar_flujo(rid)

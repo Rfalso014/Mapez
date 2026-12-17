@@ -231,7 +231,8 @@ class PruebaArchivosInstalador(unittest.TestCase):
     def test_requirements_con_openpyxl(self):
         with open(os.path.join(RAIZ, "requirements.txt"), encoding="utf-8") as f:
             nombres = [l.split(">")[0].split("=")[0].strip().lower() for l in f if l.strip() and not l.startswith("#")]
-        self.assertEqual(sorted(nombres), ["keyring", "openpyxl", "playwright"])
+        self.assertEqual(sorted(nombres), ["anthropic", "keyring", "openpyxl", "pillow", "pillow-heif", "playwright",   # v4.4:
+                                           "pydantic", "pypdfium2", "pywinauto", "rapidocr-onnxruntime", "zxing-cpp"])  # Facturas
 
     def test_cmd_de_un_solo_archivo(self):
         for nombre in ("Instalar Bot Web.cmd", "Desinstalar Bot Web.cmd"):

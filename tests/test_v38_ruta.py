@@ -267,7 +267,7 @@ class TestInterfaz(Base):
         pg.goto(self.srv.url_con_token(), wait_until="load")
         pg.wait_for_selector("#contenido [data-guia='nuevo']", timeout=15000)
         textos = [x.strip() for x in pg.locator("#menu a").all_inner_texts()]
-        self.assertEqual(textos, ["Inicio", "Reportes", "Vigilancia", "Correo", "Historial", "Ajustes", "Mapear", "Grabar", "Accesos"])
+        self.assertEqual(textos, ["Inicio", "Reportes", "Vigilancia", "Correo", "Facturas", "Historial", "Ajustes", "Mapear", "Grabar", "Accesos"])
         self.assertEqual(pg.locator("#menu a[data-ruta='paginas']").count(), 0)
         self.assertEqual(pg.locator("#menu a[data-ruta='inicio'].activo").count(), 1)
         self.assertEqual(pg.locator("#contenido button:has-text('Usar una página')").count(), 0)
