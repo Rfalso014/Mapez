@@ -14,14 +14,22 @@ No hace falta instalar nada. Funciona en Windows 10 y 11.
 
 QUÉ HACER (en la PC donde está MIG)
 -----------------------------------
-Copia «Inspeccionar MIG.cmd» a esa PC (por ejemplo, al Escritorio). Luego hazlo CINCO veces, una por cada pantalla.
+Copia «Inspeccionar MIG.cmd» a esa PC (por ejemplo, al Escritorio). Luego hazlo SIETE veces, una por cada pantalla.
 Ábrelo con doble clic cada vez: espera 5 segundos y lee lo que haya abierto en MIG en ese momento.
 
   0) La pantalla de entrada (para que el bot pueda entrar solo)
      - Cierra MIG y vuelve a abrirlo. Quédate en la pantalla donde pide el usuario y la contraseña, SIN entrar.
      - NO escribas la contraseña (de todas formas, los campos de contraseña nunca se leen).
      - Abre «Inspeccionar MIG.cmd».
-     - Si al entrar MIG pide la empresa en otra ventana, haz lo mismo con esa ventana.
+
+  0b) La ventana COMPAÑIAS
+     - Ahora sí entra con tu usuario. Cuando salga la ventana «COMPAÑIAS» (la lista de empresas con el botón ELEGIR),
+       NO elijas todavía: abre «Inspeccionar MIG.cmd».
+
+  0c) El aviso «Comprobantes Fiscales»
+     - Elige la empresa y pulsa ELEGIR. Si sale el aviso «Comprobantes Fiscales» (números agotados), NO lo cierres
+       todavía: abre «Inspeccionar MIG.cmd». Después ciérralo con la X.
+     - Si ese día no sale el aviso, sáltate este paso.
 
   1) Pantalla vacía
      - Abre MIG, entra con tu usuario y elige una de tus empresas.
@@ -44,7 +52,7 @@ Copia «Inspeccionar MIG.cmd» a esa PC (por ejemplo, al Escritorio). Luego hazl
      - Deja a la vista el MENU PRINCIPAL con el menú de Cuentas por pagar abierto.
      - Abre «Inspeccionar MIG.cmd» otra vez.
 
-Al terminar, en el Escritorio habrá una carpeta «Inspeccion MIG» con 5 subcarpetas (una por cada vez).
+Al terminar, en el Escritorio habrá una carpeta «Inspeccion MIG» con una subcarpeta por cada vez.
 Clic derecho en «Inspeccion MIG» → Enviar a → Carpeta comprimida, y manda ese .zip.
 
 Si además tienes las capturas de los pasos (lo que pasa al pulsar Salvar: la pregunta, la impresión…), mándalas

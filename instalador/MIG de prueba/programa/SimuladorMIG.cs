@@ -1,7 +1,9 @@
 // MIG de PRUEBA: imita las pantallas de MIG 5.0 que usa Bot Web (Facturas → Registrar en MIG), para probarlo en una PC
-// sin MIG y en las pruebas automáticas (tests/test_v44_mig.py).  TODO es inventado: empresas, suplidores y cuentas.
+// sin MIG y en las pruebas automáticas (tests/test_v45_mig.py).  TODO es inventado: empresas, suplidores y cuentas.
 //
-//   INGRESO AL SISTEMA  (usuario, contraseña y empresa)
+//   INGRESO AL SISTEMA  (usuario y contraseña; y la empresa, si no se pide en COMPAÑIAS)
+//   COMPAÑIAS           (con SIM_MIG_COMPANIAS: tabla Compañia / Nombre y botón ELEGIR, como el MIG de verdad)
+//   Comprobantes Fiscales (con SIM_MIG_AVISO_NCF=1: aviso de números agotados que solo se cierra con la X)
 //   MENU PRINCIPAL      (la empresa abierta arriba; botón «Cuentas por pagar»)
 //   SCP - Cuentas por Pagar → Transacciones → Registro de Creditos  →  «SCP- Creditos»
 //   lupa de «Cod. Suplidor» → «SCP Consulta Suplidores» (buscar por RNC → ELEGIR)
@@ -15,6 +17,8 @@
 //   SIM_MIG_INICIO      «login» = empieza en la pantalla de entrada  SIM_MIG_EMPRESA     empresa abierta sin login
 //   SIM_MIG_USUARIO / SIM_MIG_CLAVE   el usuario y la contraseña     SIM_MIG_EMPRESAS    empresas de la entrada (a|b)
 //   SIM_MIG_LOGIN_LOG   anota cada intento de entrada (usuario, empresa, si entró; NUNCA la contraseña)
+//   SIM_MIG_COMPANIAS   compañías que se piden DESPUÉS de entrar (a|b)  SIM_MIG_COMPANIAS_OPACA=1  tabla que Windows
+//                       no deja leer (dibujada a mano: solo teclado y ratón)    SIM_MIG_AVISO_NCF=1  el aviso al abrir
 
 using System;
 using System.Collections.Generic;
@@ -83,6 +87,12 @@ public static class Datos {
     public static string Clave { get { return Env("SIM_MIG_CLAVE", "demo123"); } }
     public static string[] Empresas { get { return Env("SIM_MIG_EMPRESAS", Empresa).Split('|'); } }
     public static string LogEntrada { get { return Env("SIM_MIG_LOGIN_LOG", ""); } }
+    public static string[] Companias { get { string c = Env("SIM_MIG_COMPANIAS", ""); return c == "" ? new string[0] : c.Split('|'); } }
+    public static bool CompaniasOpaca { get { return Env("SIM_MIG_COMPANIAS_OPACA", "") == "1"; } }
+    public static bool AvisoNcf { get { return Env("SIM_MIG_AVISO_NCF", "") == "1"; } }
+    public static void Anotar(string linea) {
+        if (LogEntrada != "") File.AppendAllText(LogEntrada, linea + Environment.NewLine, Encoding.UTF8);
+    }
 }
 
 static class Ui {
@@ -125,11 +135,14 @@ public class FrmIngreso : Form {
         txtUsuario = new TextBox { Name = "txtUsuario", Left = 120, Top = 20, Width = 220, AccessibleName = "Usuario" };
         Ui.Rotulo(this, "Contraseña", 20, 58, 90);
         txtClave = new TextBox { Name = "txtClave", Left = 120, Top = 54, Width = 220, UseSystemPasswordChar = true, AccessibleName = "Contraseña" };
-        Ui.Rotulo(this, "Empresa", 20, 92, 90);
-        cboEmpresa = new ComboBox { Name = "cboEmpresa", Left = 120, Top = 88, Width = 220, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Empresa" };
-        foreach (string e in Datos.Empresas) cboEmpresa.Items.Add(e);
-        if (cboEmpresa.Items.Count > 0) cboEmpresa.SelectedIndex = 0;
-        Controls.Add(txtUsuario); Controls.Add(txtClave); Controls.Add(cboEmpresa);
+        Controls.Add(txtUsuario); Controls.Add(txtClave);
+        if (Datos.Companias.Length == 0) {                         // (con COMPAÑIAS la empresa se elige después de entrar)
+            Ui.Rotulo(this, "Empresa", 20, 92, 90);
+            cboEmpresa = new ComboBox { Name = "cboEmpresa", Left = 120, Top = 88, Width = 220, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Empresa" };
+            foreach (string e in Datos.Empresas) cboEmpresa.Items.Add(e);
+            if (cboEmpresa.Items.Count > 0) cboEmpresa.SelectedIndex = 0;
+            Controls.Add(cboEmpresa);
+        }
         var aceptar = Ui.Boton(this, "Aceptar", 120, 135, 100, Aceptar); aceptar.Name = "btnAceptar";
         var salir = Ui.Boton(this, "Salir", 240, 135, 100, delegate { Close(); }); salir.Name = "btnSalir";
         AcceptButton = aceptar;
@@ -137,17 +150,110 @@ public class FrmIngreso : Form {
 
     void Aceptar(object s, EventArgs e) {
         bool ok = string.Equals(txtUsuario.Text.Trim(), Datos.Usuario, StringComparison.OrdinalIgnoreCase) && txtClave.Text == Datos.Clave;
-        string empresa = cboEmpresa.SelectedItem == null ? "" : cboEmpresa.SelectedItem.ToString();
-        if (Datos.LogEntrada != "")
-            File.AppendAllText(Datos.LogEntrada, "usuario=" + txtUsuario.Text.Trim() + " empresa=" + empresa + " ok=" + ok + Environment.NewLine, Encoding.UTF8);
+        string empresa = cboEmpresa == null || cboEmpresa.SelectedItem == null ? "" : cboEmpresa.SelectedItem.ToString();
+        Datos.Anotar("usuario=" + txtUsuario.Text.Trim() + " empresa=" + empresa + " ok=" + ok);
         if (!ok) {
             MessageBox.Show(this, "Usuario o contraseña incorrecta.", "MIG", MessageBoxButtons.OK, MessageBoxIcon.Error);
             txtClave.Text = "";
             return;
         }
-        Datos.Empresa = empresa;
+        if (cboEmpresa != null) Datos.Empresa = empresa;
         Entro = true;
         Close();
+    }
+}
+
+// ---------------------------------------------------------------- COMPAÑIAS (después de entrar)
+// Tabla dibujada a mano (SIM_MIG_COMPANIAS_OPACA=1): Windows no deja leer sus celdas; se maneja con flechas y ratón.
+public class TablaOpaca : Control {
+    public List<string[]> Filas = new List<string[]>();
+    public int Actual;
+    public TablaOpaca() {
+        SetStyle(ControlStyles.Selectable | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        TabStop = true; BackColor = Color.White;
+    }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Up || k == Keys.Down || k == Keys.Home || k == Keys.End || base.IsInputKey(k); }
+    protected override void OnKeyDown(KeyEventArgs e) {
+        if (e.KeyCode == Keys.Down) Actual = Math.Min(Filas.Count - 1, Actual + 1);
+        else if (e.KeyCode == Keys.Up) Actual = Math.Max(0, Actual - 1);
+        else if (e.KeyCode == Keys.Home) Actual = 0;
+        else if (e.KeyCode == Keys.End) Actual = Filas.Count - 1;
+        Invalidate(); base.OnKeyDown(e);
+    }
+    protected override void OnMouseDown(MouseEventArgs e) {
+        Focus();
+        int i = e.Y / 20 - 1;
+        if (i >= 0 && i < Filas.Count) { Actual = i; Invalidate(); }
+        base.OnMouseDown(e);
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        TextRenderer.DrawText(e.Graphics, "Compañia", Font, new Rectangle(4, 2, 80, 18), Color.Black, TextFormatFlags.Left);
+        TextRenderer.DrawText(e.Graphics, "Nombre", Font, new Rectangle(90, 2, Width - 94, 18), Color.Black, TextFormatFlags.Left);
+        for (int i = 0; i < Filas.Count; i++) {
+            var r = new Rectangle(0, 20 + i * 20, Width, 20);
+            bool sel = i == Actual;
+            if (sel) e.Graphics.FillRectangle(Brushes.Navy, r);
+            Color c = sel ? Color.White : Color.Black;
+            TextRenderer.DrawText(e.Graphics, Filas[i][0], Font, new Rectangle(4, r.Y + 2, 80, 18), c, TextFormatFlags.Left);
+            TextRenderer.DrawText(e.Graphics, Filas[i][1], Font, new Rectangle(90, r.Y + 2, Width - 94, 18), c, TextFormatFlags.Left);
+        }
+    }
+}
+
+public class FrmCompanias : Form {
+    readonly List<string[]> filas = new List<string[]>();
+    DataGridView grd;
+    TablaOpaca opaca;
+    public bool Eligio;
+
+    public FrmCompanias() {
+        Name = "frmCompanias"; Text = "COMPAÑIAS"; Width = 420; Height = 300;
+        StartPosition = FormStartPosition.CenterScreen; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
+        foreach (string c in Datos.Companias) {
+            string t = c.Trim();
+            int i = t.IndexOf(' ');
+            filas.Add(i < 0 ? new[] { t, "" } : new[] { t.Substring(0, i), t.Substring(i).Trim() });
+        }
+        if (Datos.CompaniasOpaca) {
+            opaca = new TablaOpaca { Name = "grdCompanias", Left = 12, Top = 12, Width = 380, Height = 190, Filas = filas };
+            Controls.Add(opaca);
+        } else {
+            grd = new DataGridView { Name = "grdCompanias", Left = 12, Top = 12, Width = 380, Height = 190, ReadOnly = true,
+                                     AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false,
+                                     SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false };
+            grd.Columns.Add("Compania", "Compañia");
+            grd.Columns.Add("Nombre", "Nombre");
+            grd.Columns[1].Width = 260;
+            foreach (var f in filas) grd.Rows.Add(f[0], f[1]);
+            grd.CellDoubleClick += delegate { Elegir(null, EventArgs.Empty); };
+            Controls.Add(grd);
+        }
+        var b = Ui.Boton(this, "&ELEGIR", 292, 214, 100, Elegir); b.Name = "btnElegir";
+    }
+
+    void Elegir(object s, EventArgs e) {
+        int i = opaca != null ? opaca.Actual : (grd.CurrentRow == null ? -1 : grd.CurrentRow.Index);
+        if (i < 0 || i >= filas.Count) { Ui.Aviso(this, "Seleccione una compañía."); return; }
+        Datos.Empresa = filas[i][0] + "   " + filas[i][1];
+        Datos.Anotar("compania=" + filas[i][0]);
+        Eligio = true;
+        Close();
+    }
+}
+
+// ---------------------------------------------------------------- aviso «Comprobantes Fiscales» (solo tiene la X)
+public class FrmAvisoNcf : Form {
+    public FrmAvisoNcf() {
+        Name = "frmAvisoNcf"; Text = "Comprobantes Fiscales"; Width = 560; Height = 220;
+        StartPosition = FormStartPosition.CenterScreen; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
+        Controls.Add(new Label { Name = "lblAviso", Left = 12, Top = 10, Width = 520, Height = 32, ForeColor = Color.Red,
+                                 Text = "ESTOS COMPROBANTES TIENEN SU ASIGNACION DE NUMEROS AGOTADOS, O PROXIMO AGOTARSE" });
+        var g = new DataGridView { Name = "grdAviso", Left = 12, Top = 46, Width = 520, Height = 110, ReadOnly = true,
+                                   AllowUserToAddRows = false, RowHeadersVisible = false, TabStop = false };
+        g.Columns.Add("Tipo", "Tipo Comprobante"); g.Columns.Add("Proximo", "Proximo Comprobante"); g.Columns.Add("Actual", "Actual");
+        g.Columns[0].Width = 220; g.Columns[1].Width = 160;
+        g.Rows.Add("PARA CONSUMIDORES FINALES", "B0200000099", "001");
+        Controls.Add(g);
     }
 }
 
@@ -374,13 +480,20 @@ public class Contexto : ApplicationContext {
     public Contexto(bool conEntrada) {
         if (conEntrada) {
             var ingreso = new FrmIngreso();
-            ingreso.FormClosed += delegate { if (ingreso.Entro) Menu(); else ExitThread(); };
+            ingreso.FormClosed += delegate { if (!ingreso.Entro) ExitThread(); else if (Datos.Companias.Length > 0) Companias(); else Menu(); };
             ingreso.Show();
         } else Menu();
+    }
+    void Companias() {
+        var c = new FrmCompanias();
+        c.FormClosed += delegate { if (c.Eligio) Menu(); else ExitThread(); };
+        c.Show();
     }
     void Menu() {
         var m = new FrmMenu();
         m.FormClosed += delegate { ExitThread(); };
+        if (Datos.AvisoNcf)                                         // como MIG: el aviso sale un momento después del menú
+            m.Shown += delegate { m.BeginInvoke((MethodInvoker)delegate { new FrmAvisoNcf().Show(m); }); };
         m.Show();
     }
 }

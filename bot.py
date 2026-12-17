@@ -96,6 +96,9 @@ def analizar_argumentos(argv=None):
                    help="(3.4) revisa la búsqueda de correo número N (descarga los adjuntos y copia los textos de los "
                         "correos nuevos) y sale; se puede repetir (la usan las tareas programadas)")
     p.add_argument("--correos", action="store_true", help="(3.4) revisa todas las búsquedas de correo activas y sale")
+    p.add_argument("--facturas", action="store_true",
+                   help="(4.4) lee las facturas nuevas (y las registra en MIG si está puesto) y sale; la usa la tarea "
+                        "«BotWeb\\Facturas»")
     # v3.7 «Avisos y vista» (los ponen las tareas de Windows según lo elegido en «Cuándo»)
     p.add_argument("--aviso-antes", type=int, default=0, metavar="MIN",
                    help="(3.7) avisa y espera MIN minutos antes de empezar (la tarea se lanza MIN minutos antes)")
@@ -764,6 +767,25 @@ def ejecutar_pagina_sin_ventana(args):
         return 0 if r.ok else 1
     finally:
         almacen.cerrar()
+
+
+def facturas_sin_ventana(args):
+    """--facturas (4.4): lo que hace el botón «Analizar» de Facturas, sin ventana (la tarea «BotWeb\\Facturas»)."""
+    from webbot.facturas import api as facturas_api
+    try:
+        almacen = abrir_almacen(args)
+    except (sqlite3.Error, OSError) as e:
+        print("No se pudo abrir la base de datos: %s" % e, file=sys.stderr)
+        return 2
+    try:
+        datos = os.path.join(os.path.dirname(os.path.abspath(almacen.ruta)), "facturas")
+        base = os.path.abspath(args.descargas) if args.descargas else os.path.abspath(
+            almacen.ajustes().get("carpeta_descargas") or os.path.join(RAIZ, "descargas"))
+    finally:
+        almacen.cerrar()
+    import time as _t
+    print("Facturas: empieza a su hora (%s)" % _t.strftime("%Y-%m-%d %H:%M"), flush=True)
+    return facturas_api.correr_sin_ventana(datos, base, log=lambda x: print(x, flush=True))
 
 
 def revisar_correo_sin_ventana(args, almacen=None, abrir_adaptador=None):
@@ -2947,6 +2969,8 @@ def principal(argv=None):
                                    args.ventanita_de)
     if args.invscan or args.invscan_tarea:                     # v4.1: «Enviar a InvScan»
         return invscan_sin_ventana(args)
+    if args.facturas:                                          # v4.4: Facturas a su hora (tarea de Windows)
+        return facturas_sin_ventana(args)
     if args.correo_id or args.correos:                         # v3.4: búsquedas de correo
         return _con_seguimiento(args, revisar_correo_sin_ventana)
     if args.vigilancia_id is not None:                        # v3.3: una vigilancia por su número

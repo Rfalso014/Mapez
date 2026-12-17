@@ -3,7 +3,9 @@
 1. `preparar`: de la factura a lo que se escribe en la pantalla de MIG (sin tocar MIG).
 2. Contra el «MIG de prueba» de verdad (`instalador/MIG de prueba/programa/SimuladorMIG.cs`, compilado con el `csc.exe`
    que trae Windows): entra solo, registra, no repite, se niega con suplidores inexistentes o sin cuenta, con la empresa
-   equivocada o de prueba, con la contraseña mala (y no insiste) y «solo llenar».  Abren ventanas y pulsan teclas: si
+   equivocada o de prueba, con la contraseña mala (y no insiste) y «solo llenar»; la ventana COMPAÑIAS (que se lee o
+   que Windows no deja leer), el aviso «Comprobantes Fiscales» que solo tiene la X, y sin usuario guardado (espera a que
+   la persona entre).  Abren ventanas y pulsan teclas: si
    hace falta saltarlas (p. ej. usando la PC a la vez), poner BOTWEB_SIN_MIG=1.
 """
 
@@ -117,13 +119,18 @@ class TestSimulador(unittest.TestCase):
         self.db = os.path.join(self.tmp, "registrado.json")
         self.log = os.path.join(self.tmp, "entradas.log")
 
-    def abrir(self, empresas="91   EMPRESA DEMO SRL|92   SERVICIOS DEMO DEL CARIBE SA", clave="prueba123"):
-        """Prepara el simulador como «Abrir MIG de prueba.cmd» (sin abrirlo: lo abre el bot, que entra solo)."""
+    def abrir(self, empresas="91   EMPRESA DEMO SRL|92   SERVICIOS DEMO DEL CARIBE SA", clave="prueba123", companias="",
+              opaca=False, aviso=False):
+        """Prepara el simulador como «Abrir MIG de prueba.cmd» (sin abrirlo: lo abre el bot, que entra solo).
+        Con `companias`, la empresa se pide DESPUÉS de entrar (ventana COMPAÑIAS), como el MIG de verdad."""
         prog = os.path.join(self.tmp, "abrir.cmd")
+        extra = 'set "SIM_MIG_COMPANIAS=%s"\r\n' % companias if companias else ""
+        extra += 'set "SIM_MIG_COMPANIAS_OPACA=1"\r\n' if opaca else ""
+        extra += 'set "SIM_MIG_AVISO_NCF=1"\r\n' if aviso else ""
         with open(prog, "w") as f:
             f.write('@echo off\r\nset "SIM_MIG_DB=%s"\r\nset "SIM_MIG_INICIO=login"\r\nset "SIM_MIG_USUARIO=prueba"\r\n'
-                    'set "SIM_MIG_CLAVE=prueba123"\r\nset "SIM_MIG_EMPRESAS=%s"\r\nset "SIM_MIG_LOGIN_LOG=%s"\r\n'
-                    'start "" "%s"\r\n' % (self.db, empresas, self.log, self.exe))
+                    'set "SIM_MIG_CLAVE=prueba123"\r\nset "SIM_MIG_EMPRESAS=%s"\r\nset "SIM_MIG_LOGIN_LOG=%s"\r\n%s'
+                    'start "" "%s"\r\n' % (self.db, empresas, self.log, extra, self.exe))
         self.addCleanup(self.cerrar)
         r = mig.RegistradorMIG(espera=8, pausa=0.15)
         r.acceso = {"usuario": "prueba", "clave": clave, "programa": prog}
@@ -156,7 +163,7 @@ class TestSimulador(unittest.TestCase):
     def test_entra_solo_registra_y_no_repite(self):
         r = self.abrir()
         res = self.registrar(r)
-        self.assertEqual(res.estado, "registrada", res.motivo + "\n" + "\n".join(res.pasos))
+        self.assertEqual(res.estado, "registrada", "\n".join([res.motivo] + res.pasos + self.entradas()))
         self.assertIn("Entró a MIG con el usuario prueba", res.pasos)
         self.assertEqual(res.mig["neto"], 1180.0)
         (x,) = self.registradas()
@@ -216,6 +223,48 @@ class TestSimulador(unittest.TestCase):
         self.assertEqual(res.estado, "llenada", res.motivo)
         self.assertEqual(self.registradas(), [])
         self.assertEqual(r._leer("numero"), "A-77", "queda en la pantalla para revisarla")
+
+    COMPANIAS = "91   EMPRESA DEMO SRL|92   SERVICIOS DEMO DEL CARIBE SA|105   OTRA DEMO SRL"
+
+    def test_companias_y_aviso_de_comprobantes(self):
+        r = self.abrir(companias=self.COMPANIAS, aviso=True)
+        r.empresa = "92 - SERVICIOS DEMO DEL CARIBE SA"
+        res = self.registrar(r, cliente_rnc="131900178")
+        self.assertEqual(res.estado, "registrada", "\n".join([res.motivo] + res.pasos + self.entradas()))
+        self.assertIn("MIG pidió la compañía: se eligió 92 - SERVICIOS DEMO DEL CARIBE SA", res.pasos)
+        self.assertTrue(any(p.startswith("MIG avisó «") and "AGOTADOS" in p and p.endswith("se cerró el aviso") for p in res.pasos),
+                        "\n".join(res.pasos))
+        self.assertEqual(self.registradas()[0]["empresa"], "92   SERVICIOS DEMO DEL CARIBE SA")
+        self.assertEqual([x for x in self.entradas() if x.startswith("compania=")], ["compania=92"])
+
+    def test_companias_que_windows_no_deja_leer(self):
+        r = self.abrir(companias=self.COMPANIAS, opaca=True)
+        r.empresas = EMPRESAS + [{"codigo": "105", "nombre": "OTRA DEMO SRL", "rnc": "131900186"}]
+        res = self.registrar(r)
+        self.assertEqual(res.estado, "registrada", "\n".join([res.motivo] + res.pasos + self.entradas()))
+        self.assertIn("MIG pidió la compañía: se eligió 91 - EMPRESA DEMO SRL (por su lugar en la lista)", res.pasos)
+        self.assertEqual(self.registradas()[0]["empresa"], "91   EMPRESA DEMO SRL")
+
+    def test_compania_que_no_esta(self):
+        r = self.abrir(companias="91   EMPRESA DEMO SRL")
+        r.empresa = "92 - SERVICIOS DEMO DEL CARIBE SA"
+        res = self.registrar(r, cliente_rnc="131900178")
+        self.assertEqual(res.estado, "error")
+        self.assertIn("no está en la lista de COMPAÑIAS", res.motivo)
+        self.assertEqual(self.registradas(), [])
+
+    def test_sin_usuario_guardado_espera_a_la_persona(self):
+        r = self.abrir()
+        r.programa, r.acceso = r.acceso["programa"], None             # «Programa de MIG» puesto, sin usuario guardado
+        r.mapa = dict(r.mapa, espera_entrada_manual=3)
+        res = self.registrar(r)
+        self.assertEqual(res.estado, "error")
+        self.assertIn("MIG estaba cerrado: se abrió «abrir.cmd»", res.pasos)
+        self.assertIn("MIG está en su pantalla de entrada: esperando a que entres con tu usuario", res.pasos)
+        self.assertIn("sigue en su pantalla de entrada", res.motivo)
+        self.assertEqual(self.entradas(), [], "no escribe nada en la entrada")
+        res = self.registrar(r)
+        self.assertIn("sigue en su pantalla de entrada", res.motivo, "en la misma tanda no vuelve a esperar")
 
 
 if __name__ == "__main__":

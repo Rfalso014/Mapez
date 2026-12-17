@@ -4,7 +4,9 @@
 Qué es
 ------
 «Abrir MIG de prueba» abre un programa que IMITA las pantallas de MIG 5.0 que usa el bot:
-  - INGRESO AL SISTEMA (usuario, contraseña y empresa)
+  - INGRESO AL SISTEMA (usuario y contraseña)
+  - COMPAÑIAS (la tabla de empresas y el botón ELEGIR), como el MIG de verdad
+  - el aviso «Comprobantes Fiscales» (números de comprobantes agotados), que solo se cierra con la X
   - MENU PRINCIPAL → Cuentas por pagar → Transacciones → Registro de créditos («SCP- Creditos»)
   - la búsqueda de suplidores, las preguntas «¿Desea salvar?» y «¿Desea imprimir?».
 Todo es INVENTADO: las empresas, los suplidores, las cuentas y las 30 facturas de la carpeta «Facturas de prueba».
@@ -42,11 +44,16 @@ PASOS
          Contraseña:       prueba123
          Programa de MIG:  ...\MIG de prueba\Abrir MIG de prueba.cmd    (con «Elegir…»)
      y pulsa «Guardar acceso a MIG».
-   (Si prefieres entrar tú: abre «Abrir MIG de prueba», entra con prueba / prueba123 y elige la empresa 91.)
+   (Si prefieres entrar tú: abre «Abrir MIG de prueba», entra con prueba / prueba123, elige la empresa 91 y pulsa
+   ELEGIR. El aviso de comprobantes lo cierra el bot. Sin «Entrar solo a MIG», el bot también abre el MIG de prueba
+   con el «Programa de MIG» y espera a que entres tú.)
+   En la PC con el MIG de verdad, «Programa de MIG» puede quedar vacío: el bot abre el acceso directo de MIG que está
+   en el Escritorio. Aquí hay que elegir «Abrir MIG de prueba.cmd» porque el bot nunca abre nada «de prueba» solo.
 
 4. En «Analizar» pulsa «Leer facturas nuevas y registrarlas en MIG».
    - Primero lee las 30 fotos (unos 10–20 segundos cada una).
-   - Después abre el MIG de prueba, entra solo y registra. MIENTRAS REGISTRA NO TOQUES EL RATÓN NI EL TECLADO.
+   - Después abre el MIG de prueba, entra solo, elige la empresa de la factura en COMPAÑIAS, cierra el aviso de
+     comprobantes y registra. MIENTRAS REGISTRA NO TOQUES EL RATÓN NI EL TECLADO.
 
 5. Mira el resultado:
    - En Bot Web, «Último análisis»: cada factura con su estado y, si fue a MIG, «en MIG» o el motivo de por qué no.

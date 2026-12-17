@@ -5812,8 +5812,36 @@
           r.en_curso ? boton('Detener', async () => { try { await api('POST', 'facturas/detener', {}); } catch (e) { errorToast(e); } }, '', { 'data-facturas-detener': '1' })
             : boton(d.ajustes.mig.auto && d.puede_mig ? '▶ Leer facturas nuevas y registrarlas en MIG' : '▶ Analizar facturas nuevas', analizar, 'primario', { 'data-facturas-analizar': '1' }),
           r.en_curso ? null : h('label', { class: 'interruptor' }, forzar, h('span', null, 'Volver a analizar también las ya vistas'))),
-        (r.lineas || []).length ? lineas : null));
+        (r.lineas || []).length ? lineas : null,
+        horarioSolo()));
       lineas.scrollTop = lineas.scrollHeight;
+    };
+    // Empezar sola a una hora: una tarea de Windows (BotWeb\Facturas) hace lo mismo que el botón de arriba
+    const DIAS_F = { lun: 'Lun', mar: 'Mar', mie: 'Mié', jue: 'Jue', vie: 'Vie', sab: 'Sáb', dom: 'Dom' };
+    const horarioSolo = () => {
+      const p = d.ajustes.programa || { activo: false, hora: '08:00', dias: [] };
+      const activo = h('input', { type: 'checkbox', checked: p.activo, 'data-facturas-programa-activo': '1' });
+      const hora = h('input', { type: 'time', value: p.hora, style: 'width:8em', 'data-facturas-programa-hora': '1' });
+      const dias = Object.keys(DIAS_F).map((k) => [k, h('input', { type: 'checkbox', checked: (p.dias || []).includes(k), 'data-facturas-programa-dia': k })]);
+      const guardar = async () => {
+        try {
+          const r = await api('PUT', 'facturas/programa', { activo: activo.checked, hora: hora.value, dias: dias.filter(([, x]) => x.checked).map(([k]) => k) });
+          d.ajustes = r.ajustes; d.tarea = r.tarea; pintarCorrida();
+          toast(r.ajustes.programa.activo ? 'Listo: empieza sola a las ' + r.ajustes.programa.hora : 'Listo: ya no empieza sola', 'ok');
+        } catch (e) { errorToast(e); }
+      };
+      const t = d.tarea;
+      const estado = !p.activo ? 'Ahora solo empieza al pulsar el botón de arriba.'
+        : (t && t.existe ? 'Programada en Windows.' + (t.proxima ? ' Próxima vez: ' + t.proxima + '.' : '')
+          : 'Windows no tiene la tarea: pulsa «Guardar horario» otra vez.');
+      return h('div', { style: 'margin-top:1em', 'data-facturas-programa': '1' },
+        h('strong', null, 'Empezar sola a una hora'),
+        h('p', { class: 'ayuda' }, 'A esa hora, esos días, el bot lee las facturas nuevas sin abrir esta ventana' + (d.ajustes.mig.auto ? ' y las registra en MIG (como el botón de arriba).' : ' (como el botón de arriba).') + ' La PC tiene que estar encendida con tu sesión de Windows abierta y sin bloquear; si a esa hora estaba apagada, ese día no empieza.'),
+        h('label', { class: 'interruptor' }, activo, h('span', null, 'Empezar sola')),
+        h('div', { class: 'fila' }, h('span', null, 'A las'), hora,
+          ...dias.map(([k, x]) => h('label', { class: 'interruptor' }, x, h('span', null, DIAS_F[k])))),
+        h('div', { class: 'ayuda', 'data-facturas-programa-estado': '1' }, estado),
+        h('div', { class: 'fila' }, boton('Guardar horario', guardar, '', { 'data-facturas-programa-guardar': '1' })));
     };
     const vigilar = () => {
       if (sondeo) return;
@@ -5889,14 +5917,14 @@
         };
         return h('div', { 'data-mig-acceso': '1' },
           h('div', null, h('label', { class: 'interruptor' }, activo, h('span', null, 'Entrar solo a MIG')),
-            h('div', { class: 'ayuda' }, 'Si MIG está cerrado o en su pantalla de entrada, el bot lo abre, escribe el usuario y la contraseña y, si MIG pide la empresa, elige la de la factura. Lo que registre queda a nombre de este usuario. Si MIG no lo deja entrar, no lo vuelve a intentar hasta la próxima vez (para no bloquear el usuario).')),
+            h('div', { class: 'ayuda' }, 'Si MIG está cerrado o en su pantalla de entrada, el bot lo abre, escribe el usuario y la contraseña, elige en «COMPAÑIAS» la empresa de la factura y cierra los avisos de inicio (como el de comprobantes agotados). Sin usuario y contraseña guardados, abre MIG y espera a que entres tú. Lo que registre queda a nombre de este usuario. Si MIG no lo deja entrar, no lo vuelve a intentar hasta la próxima vez (para no bloquear el usuario).')),
           h('div', { class: 'formulario' },
             h('label', null, 'Usuario de MIG'), usuario,
             h('label', null, h('span', null, 'Contraseña ', d.mig_clave.guardada ? chip('guardada', 'ok') : chip('falta', 'aviso'))),
             h('div', null, cc.caja, h('div', { class: 'ayuda' }, 'Se guarda cifrada en el Administrador de credenciales de Windows de este equipo. Nunca se muestra ni se guarda en ningún archivo.')),
             h('label', null, 'Programa de MIG'),
             h('div', null, campoRuta(programa, { tipo: 'archivo', titulo: 'El programa de MIG', filtros: [['Programa o acceso directo', '*.exe *.lnk *.bat *.cmd'], ['Todos los archivos', '*.*']] }),
-              h('div', { class: 'ayuda' }, 'Para abrirlo si está cerrado. Vacío = el bot solo entra si MIG ya está abierto en su pantalla de entrada.'))),
+              h('div', { class: 'ayuda' }, 'Para abrirlo si está cerrado. Vacío = el bot busca el acceso directo de MIG en el Escritorio.'))),
           h('div', { class: 'fila' },
             boton('Guardar acceso a MIG', guardarAcceso, '', { 'data-mig-guardar-acceso': '1' }),
             d.mig_clave.guardada ? boton('Borrar contraseña', async () => {
@@ -5906,7 +5934,7 @@
       };
       const listas = ((d.ultimo && d.ultimo.filas) || []).filter((f) => (f.estado === 'OK' || (m.incluir_revisar && f.estado === 'REVISAR')) && !(f.mig && f.mig.estado === 'registrada')).length;
       cajaMig.replaceChildren(panel('Registrar en MIG',
-        h('p', { class: 'ayuda' }, 'Llena «Cuentas por pagar → Registro de créditos» como lo hace la contabilidad: busca el suplidor por RNC (tiene que existir en MIG y tener su cuenta contable), pone el tipo de comprobante y el NCF, la retención en 00, los montos y el ITBIS de la factura, y antes de salvar comprueba que lo que calcula MIG cuadra. MIG tiene que estar abierto con tu usuario en la empresa de la factura (o puesto «Entrar solo a MIG», abajo): si está en otra empresa o en una de prueba, esa factura no se registra (cambia de empresa y vuelve a pulsar «Registrar en MIG») y no hay que tocar el ratón ni el teclado mientras trabaja.'),
+        h('p', { class: 'ayuda' }, 'Llena «Cuentas por pagar → Registro de créditos» como lo hace la contabilidad: busca el suplidor por RNC (tiene que existir en MIG y tener su cuenta contable), pone el tipo de comprobante y el NCF, la retención en 00, los montos y el ITBIS de la factura, y antes de salvar comprueba que lo que calcula MIG cuadra. Si MIG está cerrado, el bot lo abre desde su acceso directo del Escritorio y, al entrar, elige la empresa de la factura (con «Entrar solo a MIG», abajo, también escribe el usuario y la contraseña). Si MIG ya está abierto en otra empresa o en una de prueba, esa factura no se registra (cambia de empresa y vuelve a pulsar «Registrar en MIG») y no hay que tocar el ratón ni el teclado mientras trabaja.'),
         d.puede_mig ? null : h('div', { class: 'alerta aviso' }, 'Falta la pieza «pywinauto» para manejar MIG: vuelve a abrir «Instalar Bot Web».'),
         ck('auto', 'Registrar en MIG al terminar de leer las facturas', 'Solo las que salen OK. Las demás quedan para revisarlas.'),
         h('div', { class: 'formulario' }, h('label', null, 'Cómo'), modo),

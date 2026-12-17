@@ -19,6 +19,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -59,7 +60,11 @@ AJUSTES_DEFECTO = {
     # Entrar solo a MIG: si MIG está cerrado o en su pantalla de entrada, el bot lo abre («programa») y entra con este
     # usuario.  La contraseña NO va aquí: está cifrada en el Administrador de credenciales (clave.guardar_mig).
     "mig_entrar": {"activo": False, "usuario": "", "programa": ""},
+    # Empezar sola: una tarea de Windows (BotWeb\Facturas) lee las facturas nuevas a esta hora, esos días (y registra en
+    # MIG si «mig.auto» está puesto).  Sin «activo» no hay tarea: solo se analiza al pulsar el botón.
+    "programa": {"activo": False, "hora": "08:00", "dias": ["lun", "mar", "mie", "jue", "vie"]},
 }
+DIAS = ("lun", "mar", "mie", "jue", "vie", "sab", "dom")
 SUPLIDORES_EJEMPLO = "codigo,rnc,nombre_comercial,cuenta_gasto,descripcion_cuenta,tipo_gasto\n"
 
 SISTEMA = """Eres un asistente contable experto en la normativa fiscal de República Dominicana (DGII).
@@ -129,6 +134,11 @@ def leer_ajustes(carpeta_datos):
                 a["mig"].update({x: bool(y) for x, y in v.items() if x in a["mig"]})
             elif k == "mig_entrar" and isinstance(v, dict):
                 a["mig_entrar"].update({x: (bool(y) if x == "activo" else str(y or "")) for x, y in v.items() if x in a["mig_entrar"]})
+            elif k == "programa" and isinstance(v, dict):
+                try:
+                    a["programa"] = _programa(v)
+                except ErrorFacturas:
+                    pass
             elif k in a:
                 a[k] = v
     return a
@@ -160,6 +170,8 @@ def guardar_ajustes(carpeta_datos, nuevos):
         for k in ("usuario", "programa"):
             if k in n:
                 a["mig_entrar"][k] = str(n.get(k) or "").strip().strip('"')
+    if isinstance(nuevos.get("programa"), dict):
+        a["programa"] = _programa(dict(a["programa"], **nuevos["programa"]))
     if isinstance(nuevos.get("imprimir_empresas"), dict):
         a["imprimir_empresas"] = {str(k).strip(): bool(v) for k, v in nuevos["imprimir_empresas"].items() if str(k).strip()}
     if isinstance(nuevos.get("empresas"), list):
@@ -168,6 +180,45 @@ def guardar_ajustes(carpeta_datos, nuevos):
                          if isinstance(e, dict) and str(e.get("nombre") or "").strip()]
     _escribir_json(os.path.join(carpeta_datos, "ajustes.json"), a)
     return a
+
+
+def _programa(p):
+    """{activo, hora "HH:MM", dias [lun…]} comprobado (error en español si la hora o los días no valen)."""
+    m = re.fullmatch(r"\s*([01]?\d|2[0-3])[:.]([0-5]\d)\s*", str(p.get("hora") or ""))
+    if not m:
+        raise ErrorFacturas("La hora de empezar debe ser HH:MM (24 horas), por ejemplo 08:00")
+    dias = [d for d in DIAS if d in set(p.get("dias") or [])]
+    if p.get("activo") and not dias:
+        raise ErrorFacturas("Elige al menos un día para empezar sola")
+    return {"activo": bool(p.get("activo")), "hora": "%02d:%s" % (int(m.group(1)), m.group(2)), "dias": dias}
+
+
+class Candado:
+    """Un solo trabajo de facturas a la vez en este equipo, aunque uno lo lance la pantalla y otro la tarea programada
+    (otro proceso).  Windows suelta el candado solo si el proceso termina o se cae."""
+
+    def __init__(self, carpeta_datos):
+        os.makedirs(carpeta_datos, exist_ok=True)
+        self.f = open(os.path.join(carpeta_datos, "trabajando.lock"), "a+")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.f.seek(0)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            self.f.close()
+            raise ErrorFacturas("Ya hay un trabajo de facturas en marcha (puede ser el que empieza solo a su hora): "
+                                "espera a que termine")
+
+    def soltar(self):
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.f.seek(0)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        self.f.close()
 
 
 def ruta_suplidores(carpeta_datos):
@@ -406,6 +457,7 @@ class Corrida:
         self.lineas = []
         self.resultado = None
         self.hilo = None
+        self.candado = None
 
     def estado(self):
         with self.cerrojo:
@@ -423,6 +475,8 @@ class Corrida:
         with self.cerrojo:
             if self.en_curso:
                 raise ErrorFacturas("Ya hay un trabajo de facturas en marcha: espera a que termine")
+            if kw.get("carpeta_datos"):
+                self.candado = Candado(kw["carpeta_datos"])         # (si hay otro trabajo, aquí se para con su error)
             self.en_curso, self.hechos, self.total, self.lineas, self.mensaje = True, 0, 0, [], "Empezando…"
             self.parar.clear()
         self.hilo = threading.Thread(target=self._correr, args=(funcion or procesar,), kwargs=kw, name="facturas", daemon=True)
@@ -449,6 +503,9 @@ class Corrida:
                 except Exception:  # noqa: BLE001
                     pass
             with self.cerrojo:
+                if self.candado is not None:
+                    self.candado.soltar()
+                    self.candado = None
                 self.en_curso = False
 
 
@@ -666,6 +723,7 @@ def registrar_en_mig(carpeta_datos, corrida=None, registrador=None):
     corrida._anotar("Registrando %d factura(s) en MIG%s…" % (len(a_registrar), "" if salvar else " (solo llenar)"), "Registrando en MIG…")
     reg = registrador or mod_mig.RegistradorMIG(imprimir=op.get("imprimir", False), salvar=salvar)
     reg.acceso = acceso_mig(ajustes)                              # None = hay que entrar a MIG a mano
+    reg.programa = (ajustes.get("mig_entrar") or {}).get("programa") or ""   # vacío = su acceso directo del Escritorio
     conteo = {}
     for x, doc, val, clave in a_registrar:
         if corrida.parar.is_set():

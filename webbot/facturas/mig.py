@@ -52,6 +52,16 @@ MAPA_DEFECTO = {
     "login_empresa": ["Empresa", "Compañia", "Compania"],
     "login_entrar": ["Aceptar", "Entrar", "Ingresar", "OK"],
     "espera_programa": 90,
+    # Sin usuario y contraseña guardados, cuánto se espera a que la persona entre a mano en la pantalla de entrada.
+    "espera_entrada_manual": 180,
+    # Después de entrar, MIG pide la compañía («COMPAÑIAS»: tabla Compañia / Nombre y botón ELEGIR): se elige la de la
+    # factura.  Y avisos que solo se cierran con la X (números de comprobantes agotados…): se anotan y se cierran.
+    "ventana_companias": r"COMPANIAS?|EMPRESAS?|SELECCION(AR)? (DE )?(LA )?(COMPANIA|EMPRESA)",
+    "companias_elegir": ["ELEGIR", "Aceptar", "Seleccionar", "OK"],
+    "ventanas_aviso": [r"COMPROBANTES FISCALES"],
+    # Acceso directo de MIG en el Escritorio (si no se eligió «Programa de MIG»): su nombre o su destino dicen «MIG».
+    "acceso_directo": r"(?<![A-Z])MIG(?![A-Z])",
+    "acceso_directo_no": r"PRUEBA|TEST|DEMO|INSPECC|SIMULAD",
     "boton_modulo": "Cuentas por pagar",
     "menu_creditos": ["Transacciones", "Registro de Creditos"],
     "ventana_consulta": "SCP Consulta Suplidores",
@@ -139,6 +149,64 @@ def _teclas(texto):
     return "".join("{%s}" % ch if ch in "+^%~(){}[]" else ch for ch in texto)
 
 
+def _carpetas_escritorio():
+    """El Escritorio de esta persona y el Escritorio público (los de verdad, aunque estén en OneDrive)."""
+    res = []
+    try:
+        import ctypes
+        import uuid
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
+        for fid in ("B4BFCC3A-DB2C-424C-B029-7FE99A87C641", "C4AA340D-F20F-4863-AFEF-F87EF2E6BA25"):   # Desktop, PublicDesktop
+            u = uuid.UUID(fid)
+            g = GUID(u.time_low, u.time_mid, u.time_hi_version, (ctypes.c_ubyte * 8).from_buffer_copy(u.bytes[8:]))
+            p = ctypes.c_wchar_p()
+            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(p)) == 0:
+                res.append(p.value)
+                ctypes.windll.ole32.CoTaskMemFree(p)
+    except Exception:  # noqa: BLE001
+        pass
+    casa = os.path.expanduser("~")
+    for extra in (os.path.join(casa, "Desktop"), os.path.join(casa, "Escritorio"), os.path.join(casa, "OneDrive", "Desktop"),
+                  os.path.join(casa, "OneDrive", "Escritorio"), os.path.join(os.environ.get("PUBLIC", r"C:\Users\Public"), "Desktop")):
+        if os.path.isdir(extra) and os.path.normcase(extra) not in [os.path.normcase(x) for x in res]:
+            res.append(extra)
+    return res
+
+
+def _destino_acceso(ruta):
+    """Adónde apunta un acceso directo (.lnk), o '' si no se puede leer."""
+    try:
+        import win32com.client
+        return win32com.client.Dispatch("WScript.Shell").CreateShortcut(ruta).TargetPath or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def buscar_acceso_mig(carpetas=None, mapa=None):
+    """El acceso directo (o .exe) de MIG en el Escritorio: el que se llama MIG, o el que apunta a un programa de MIG."""
+    mapa = mapa or MAPA_DEFECTO
+    si, no = mapa["acceso_directo"], mapa["acceso_directo_no"]
+    archivos = []
+    for c in (_carpetas_escritorio() if carpetas is None else carpetas):
+        try:
+            archivos += sorted(os.path.join(c, n) for n in os.listdir(c) if n.lower().endswith((".lnk", ".exe", ".appref-ms")))
+        except OSError:
+            continue
+    nombre = lambda a: _norm(os.path.splitext(os.path.basename(a))[0])     # noqa: E731
+    for a in archivos:
+        if re.search(si, nombre(a)) and not re.search(no, nombre(a)):
+            return a
+    for a in archivos:
+        if a.lower().endswith(".lnk") and not re.search(no, nombre(a)):
+            destino = _norm(_destino_acceso(a))
+            if re.search(si, destino) and not re.search(no, destino):
+                return a
+    return None
+
+
 @dataclass
 class Resultado:
     archivo: str
@@ -222,6 +290,9 @@ class RegistradorMIG:
         self.empresas = []
         # Lo pone el motor si está puesto «Entrar solo a MIG»: {"usuario", "clave", "programa"}.  None = entrar a mano.
         self.acceso = None
+        # «Programa de MIG» de los ajustes (aunque no esté puesto «Entrar solo»); vacío = se busca en el Escritorio.
+        self.programa = ""
+        self.escritorios = None                                    # dónde buscar el acceso directo (None = el Escritorio)
         self._login_fallido = None
         self._ventana = None
         self._cache = None
@@ -525,11 +596,20 @@ class RegistradorMIG:
                 return None
             time.sleep(0.3)
 
-    def _abrir_programa(self, ruta):
+    def _abrir_programa(self, ruta, r):
         ruta = os.path.expandvars(str(ruta or "").strip().strip('"'))
-        if not ruta or not os.path.isfile(ruta):
+        if not ruta:
+            ruta = buscar_acceso_mig(self.escritorios, self.mapa)
+            if not ruta:
+                raise ErrorMIG("MIG está cerrado y no encontré su acceso directo en el Escritorio: ábrelo, o elige el "
+                               "programa en «Programa de MIG» (en «Entrar solo a MIG»)")
+        elif not os.path.isfile(ruta):
             raise ErrorMIG("No encuentro el programa de MIG en «%s»: revisa «Programa de MIG» en «Entrar solo a MIG»" % ruta)
-        os.startfile(ruta, cwd=os.path.dirname(ruta) or None)       # .exe o acceso directo, en su propia carpeta
+        if ruta.lower().endswith((".lnk", ".appref-ms")):
+            os.startfile(ruta)                                      # el acceso directo ya dice en qué carpeta arranca
+        else:
+            os.startfile(ruta, cwd=os.path.dirname(ruta) or None)   # el .exe, en su propia carpeta
+        r.pasos.append("MIG estaba cerrado: se abrió «%s»" % os.path.basename(ruta))
 
     def _campo_por_rotulos(self, w, rotulos, tipos=("Edit", "ComboBox")):
         """El campo de una ventana por su rótulo: el que Windows asocia al rótulo, o el que está a su derecha o debajo."""
@@ -578,26 +658,110 @@ class RegistradorMIG:
         time.sleep(self.pausa)
         r.pasos.append("Empresa elegida al entrar: %s" % opciones[idx])
 
-    def entrar(self, r):
-        """Si MIG está cerrado o en su pantalla de entrada y está puesto «Entrar solo», lo abre y entra.
+    def _ventana_companias(self, espera=0.0):
+        """La ventana donde MIG pide la compañía al entrar (con su botón ELEGIR)."""
+        w = self._buscar_ventana(self.mapa["ventana_companias"], espera=espera, regex=True)
+        if w is None:
+            return None
+        try:
+            nombres = [_norm(x) for x in _lista(self.mapa["companias_elegir"])]
+            if any(_norm(b.window_text()).replace("&", "") in nombres for b in w.descendants(control_type="Button")):
+                return w
+        except Exception:  # noqa: BLE001
+            pass
+        return None
 
-        Sin acceso guardado no hace nada (abrir_creditos avisa que hay que abrir MIG).  Si MIG rechaza la entrada, no
-        se vuelve a intentar en esta tanda: las demás facturas dicen lo mismo sin tocar MIG."""
-        if self._login_fallido:
-            raise ErrorMIG(self._login_fallido)
-        if not self.acceso or self._hay_sesion():
-            return
-        login = self._ventana_login()
-        if login is None:
-            self._abrir_programa(self.acceso.get("programa"))
-            r.pasos.append("MIG estaba cerrado: se abrió el programa")
-            fin = time.time() + float(self.mapa.get("espera_programa") or 90)
-            while login is None and time.time() < fin:
-                if self._hay_sesion():
-                    return
-                login = self._ventana_login(espera=1.0)
-            if login is None:
-                raise ErrorMIG("Se abrió MIG pero no apareció su pantalla de entrada (con usuario y contraseña)")
+    def _codigo_empresa(self):
+        return str(self.empresa or "").split(" - ", 1)[0].strip()
+
+    def _elegir_compania(self, w, r, intento=1):
+        """Elige en la tabla COMPAÑIAS la empresa de la factura y pulsa ELEGIR (después se comprueba en el MENU PRINCIPAL)."""
+        from pywinauto import keyboard
+        codigo = self._codigo_empresa()
+        if not codigo:
+            raise ErrorMIG("MIG pide elegir la compañía y no se sabe de qué empresa es la factura: elígela a mano en MIG")
+        igual = lambda a, b: (a.lstrip("0") or "0") == (b.lstrip("0") or "0")          # noqa: E731  «01» = «1»
+        # Los códigos de la tabla, en orden (si Windows deja leer sus celdas)
+        celdas = []
+        for c in w.descendants():
+            if c.element_info.control_type not in ("DataItem", "ListItem", "Edit", "Text", "Custom", "TreeItem"):
+                continue
+            valor = ""
+            try:
+                valor = c.iface_value.CurrentValue or ""
+            except Exception:  # noqa: BLE001
+                pass
+            valor = (valor or c.element_info.name or "").strip()
+            if re.fullmatch(r"\d{1,4}", valor):
+                celdas.append(valor)
+        if celdas:
+            idx = next((i for i, v in enumerate(celdas) if igual(v, codigo)), None)
+            if idx is None:
+                raise ErrorMIG("La compañía %s (la de la factura) no está en la lista de COMPAÑIAS de MIG" % self.empresa)
+            como = ""
+        else:
+            # Tabla que Windows no deja leer: el lugar de la empresa entre las de los ajustes (ordenadas por código).
+            # Si no fuera esa, lo dice la comprobación del MENU PRINCIPAL y no se registra nada.
+            codigos = sorted((str(e.get("codigo") or "").strip() for e in self.empresas or []), key=lambda x: (len(x.lstrip("0")), x.lstrip("0")))
+            idx = next((i for i, v in enumerate(codigos) if igual(v, codigo)), None)
+            if idx is None:
+                raise ErrorMIG("MIG pide la compañía y la de la factura (%s) no está en «Nuestras empresas»" % self.empresa)
+            como = " (por su lugar en la lista)"
+        tablas = [c for c in w.descendants() if c.element_info.control_type in ("Table", "DataGrid", "List", "Pane", "Tree", "Custom")
+                  and c.element_info.control_type != "TitleBar"]
+        tabla = max(tablas, key=lambda c: c.rectangle().width() * c.rectangle().height(), default=None)
+        w.set_focus()
+        if tabla is not None:
+            try:
+                tabla.set_focus()
+            except Exception:  # noqa: BLE001
+                pass
+        time.sleep(self.pausa)
+        keyboard.send_keys("^{HOME}")
+        if idx:
+            keyboard.send_keys("{DOWN %d}" % idx, pause=0.05)
+        time.sleep(self.pausa)
+        nombres = [_norm(x) for x in _lista(self.mapa["companias_elegir"])]
+        boton = next((b for b in w.descendants(control_type="Button") if _norm(b.window_text()).replace("&", "") in nombres), None)
+        if boton is None:
+            raise ErrorMIG("No encuentro el botón ELEGIR en la ventana de COMPAÑIAS de MIG")
+        self._pid = w.process_id()
+        if intento < 3:
+            self._activar(boton)
+        else:
+            boton.click_input()                                     # la tecla no llegó dos veces: un clic de verdad
+        if intento == 1:
+            r.pasos.append("MIG pidió la compañía: se eligió %s%s" % (self.empresa, como))
+
+    def _cerrar_avisos(self, r):
+        """Cierra los avisos de MIG que solo tienen la X (y anota lo que dicen).  True si cerró alguno."""
+        cerrados = False
+        for rx in _lista(self.mapa.get("ventanas_aviso") or []):
+            for _ in range(3):
+                w = self._buscar_ventana(rx, espera=0, regex=True)
+                if w is None:
+                    break
+                try:
+                    textos = [t.window_text() for t in w.descendants(control_type="Text")]
+                    texto = " ".join(t for t in textos if t).strip() or w.window_text()
+                except Exception:  # noqa: BLE001
+                    texto = w.window_text()
+                try:
+                    w.close()
+                except Exception:  # noqa: BLE001
+                    try:
+                        import win32con
+                        import win32gui
+                        win32gui.PostMessage(w.handle, win32con.WM_CLOSE, 0, 0)
+                    except Exception:  # noqa: BLE001
+                        pass
+                time.sleep(0.5)
+                r.pasos.append("MIG avisó «%s»: se cerró el aviso" % texto[:160])
+                cerrados = True
+        return cerrados
+
+    def _llenar_entrada(self, login, r):
+        """Escribe usuario y contraseña (y la empresa si la pide) y pulsa Entrar.  Falla sin reintentar si MIG no deja."""
         usuario = self.acceso["usuario"]
         try:
             login.set_focus()
@@ -621,9 +785,10 @@ class RegistradorMIG:
             raise
         except Exception as e:  # noqa: BLE001  (sin el mensaje: podría llevar lo escrito)
             raise ErrorMIG("No se pudo llenar la entrada de MIG (%s)" % type(e).__name__) from None
+        self._pid = pid
         avisos, fin, tras_aviso = [], time.time() + max(self.espera, 15), None
         while time.time() < fin:
-            if self._hay_sesion():
+            if self._hay_sesion() or self._ventana_companias() is not None:
                 r.pasos.append("Entró a MIG con el usuario %s" % usuario + (" (MIG dijo: «%s»)" % " · ".join(avisos) if avisos else ""))
                 return
             ds = self._dialogos(pid)
@@ -640,6 +805,81 @@ class RegistradorMIG:
                                "solo a MIG». No se vuelve a intentar hasta la próxima vez, para no bloquear tu usuario"
                                % (usuario, " (dijo: «%s»)" % " · ".join(avisos) if avisos else ""))
         raise ErrorMIG(self._login_fallido)
+
+    def _esperar_entrada_manual(self, r):
+        """Sin usuario y contraseña guardados: se espera a que la persona entre a mano."""
+        r.pasos.append("MIG está en su pantalla de entrada: esperando a que entres con tu usuario")
+        fin = time.time() + float(self.mapa.get("espera_entrada_manual") or 180)
+        while time.time() < fin:
+            if self._hay_sesion() or self._ventana_companias() is not None:
+                r.pasos.append("Ya se entró a MIG")
+                return
+            time.sleep(0.5)
+        self._login_fallido = ("MIG sigue en su pantalla de entrada: entra con tu usuario (o guarda usuario y contraseña en "
+                               "«Entrar solo a MIG») y vuelve a pulsar «Registrar en MIG»")
+        raise ErrorMIG(self._login_fallido)
+
+    def _terminar_entrada(self, r):
+        """Lo que pide MIG después del usuario: la compañía (COMPAÑIAS) y avisos que hay que cerrar, hasta el MENU PRINCIPAL."""
+        fin = time.time() + float(self.mapa.get("espera_programa") or 90)
+        eligio, intentos = None, 0
+        while time.time() < fin:
+            comp = self._ventana_companias()
+            if comp is not None:
+                if eligio is None or (time.time() - eligio > 4 and intentos < 3):
+                    intentos += 1                                   # (si la ventana no tenía el foco, la tecla se pierde)
+                    self._elegir_compania(comp, r, intentos)
+                    eligio = time.time()
+                elif time.time() - eligio > 15:
+                    raise ErrorMIG("Se pulsó ELEGIR en COMPAÑIAS pero MIG siguió en esa ventana")
+            elif self._hay_sesion():
+                hasta = time.time() + 3.0                           # los avisos salen un momento después del menú
+                while time.time() < hasta:
+                    if self._cerrar_avisos(r):
+                        hasta = time.time() + 1.5
+                    time.sleep(0.3)
+                return
+            else:
+                self._cerrar_avisos(r)
+                pid = getattr(self, "_pid", None)
+                for d in (self._dialogos(pid) if pid else []):
+                    r.pasos.append("MIG dijo «%s»" % self._texto_dialogo(d))
+                    if not self._pulsar(d, ["Aceptar", "OK"]):
+                        self._pulsar(d, ["No", "Cancelar", "Cancel"])
+            time.sleep(0.3)
+        raise ErrorMIG("Se entró a MIG pero no apareció su MENU PRINCIPAL")
+
+    def entrar(self, r):
+        """Deja MIG listo en el MENU PRINCIPAL: lo abre si está cerrado (el «Programa de MIG» o su acceso directo del
+        Escritorio), entra con el usuario guardado (o espera a que la persona entre), elige la compañía de la factura y
+        cierra los avisos de inicio.  Si MIG rechaza la entrada, no se vuelve a intentar en esta tanda."""
+        if self._login_fallido:
+            raise ErrorMIG(self._login_fallido)
+        self._cerrar_avisos(r)
+        if self._hay_sesion():
+            return
+        if self._ventana_companias() is None:
+            login = self._ventana_login()
+            if login is None:
+                try:
+                    self._abrir_programa((self.acceso or {}).get("programa") or self.programa, r)
+                    fin = time.time() + float(self.mapa.get("espera_programa") or 90)
+                    while login is None and time.time() < fin:
+                        if self._hay_sesion() or self._ventana_companias() is not None:
+                            break
+                        login = self._ventana_login(espera=1.0)
+                    else:
+                        if login is None:
+                            raise ErrorMIG("Se abrió MIG pero no apareció su pantalla de entrada (con usuario y contraseña)")
+                except ErrorMIG as e:
+                    self._login_fallido = str(e)                    # las demás facturas: lo mismo, sin volver a abrirlo
+                    raise
+            if login is not None:
+                if self.acceso:
+                    self._llenar_entrada(login, r)
+                else:
+                    self._esperar_entrada_manual(r)
+        self._terminar_entrada(r)
 
     # --- la empresa abierta en MIG
     def textos_empresa(self):

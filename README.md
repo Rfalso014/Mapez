@@ -11,6 +11,10 @@ se ejecute solo a una hora. Puedes tener **varios reportes** guardados y ejecuta
   cuenta** (OCR + código QR + reglas de la DGII), o con Claude si hay clave. Eliges las carpetas con **📁 Elegir…** (solo
   se leen) y la clave de Claude se guarda **cifrada** en el Administrador de credenciales de Windows. Puede
   **registrarlas solas en MIG** (Registro de créditos), en prueba hasta validarlo con el MIG de verdad.
+* **Empieza sola a una hora** (§32): «Empezar sola a una hora» crea la tarea de Windows `BotWeb\Facturas`, que lee
+  las facturas nuevas (y las registra en MIG si está marcado) sin abrir la ventana.
+* **Abre MIG y elige la compañía** (§32): si MIG está cerrado lo abre desde su acceso directo del Escritorio, elige la
+  empresa de la factura en «COMPAÑIAS» y cierra el aviso «Comprobantes Fiscales».
 
 **Novedades de la 4.3** (detalles en §31)
 
@@ -2453,9 +2457,21 @@ sección lo dice.
     entrar, **no lo vuelve a intentar** en esa tanda (para no bloquear el usuario): las demás facturas dicen lo mismo.
     La pantalla de entrada se reconoce por su título (`ventana_login` del mapa) y por tener un campo de contraseña; los
     navegadores no cuentan.
+  * **Abrir MIG**: si está cerrado, el bot abre el «Programa de MIG» de los ajustes o, si está vacío, el acceso directo
+    del Escritorio que se llama MIG (o que apunta a un programa de MIG), aunque no esté puesto «Entrar solo». Sin
+    usuario y contraseña guardados espera a que la persona entre. Después elige en la ventana **COMPAÑIAS** la
+    empresa de la factura (tabla Compañia / Nombre y botón ELEGIR; si Windows no deja leer la tabla, la busca por su
+    lugar entre «Nuestras empresas») y cierra los avisos de inicio que solo tienen la X (`ventanas_aviso`: «Comprobantes
+    Fiscales»), anotando lo que dicen. Luego se comprueba en el MENU PRINCIPAL que sea la empresa de la factura.
   * Se prueba contra un **simulador de MIG** (`instalador/MIG de prueba/programa/SimuladorMIG.cs`, se compila con el
     `csc.exe` que trae Windows) que imita sus pantallas y sus reglas. Es el mismo «MIG de prueba» que va en el paquete
     para probar en otra PC (ver abajo). Las pruebas están en `tests/test_v45_mig.py`.
+* **Empezar sola a una hora** (panel «Analizar»): se marca «Empezar sola», la hora y los días, y «Guardar horario»
+  crea la tarea de Windows `BotWeb\Facturas`, que ejecuta `bot.py --facturas`: lo mismo que el botón (lee lo nuevo y,
+  con «Registrar en MIG al terminar», lo registra), sin ventana; lo que escribe va a `registros/consola.log` y el
+  resultado se ve en «Último análisis». Corre solo con la sesión de Windows abierta (y para MIG, sin bloquear); si la
+  PC estaba apagada a esa hora, ese día no empieza. Un candado (`datos/facturas/trabajando.lock`) impide que la tarea
+  y el botón trabajen a la vez. Desmarcar «Empezar sola» y guardar quita la tarea; el desinstalador también la borra.
 * **Dónde se guarda**: todo va en `datos/facturas/`, que se conserva al actualizar. En el código no va ningún dato de
   empresas ni de suplidores, porque el repositorio es público.
 * **Piezas nuevas en `requirements.txt`**: `anthropic`, `pydantic`, `pillow`, `pillow-heif`, `pywinauto`,
@@ -2463,7 +2479,7 @@ sección lo dice.
 
 API: `/api/facturas` (GET), `facturas/estado` (GET), `facturas/ajustes` (PUT), `facturas/clave` (PUT, DELETE, POST
 probar), `facturas/mig_clave` (PUT, DELETE), `facturas/analizar`, `facturas/registrar`, `facturas/detener` y
-`facturas/abrir` (POST).
+`facturas/abrir` (POST), `facturas/programa` (PUT: crea o quita la tarea «BotWeb\Facturas»).
 
 **Paquete para probar en otra PC** (`instalador/crear_paquete.py` lo crea junto al de siempre):
 `paquete/Bot Web Facturas - para enviar.zip`, con «LEEME PRIMERO.txt» y, en orden:

@@ -5,6 +5,10 @@ rem La primera vez se compila solo (programa\SimuladorMIG.cs) con el compilador 
 setlocal
 cd /d "%~dp0"
 if not exist "%~dp0datos" mkdir "%~dp0datos"
+rem Si programa\SimuladorMIG.cs es mas nuevo que el .exe (un kit nuevo encima del viejo), se vuelve a compilar
+set "SIM_CS=%~dp0programa\SimuladorMIG.cs"
+set "SIM_EXE=%~dp0programa\SimuladorMIG.exe"
+if exist "%SIM_EXE%" "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "if ((Get-Item -LiteralPath $env:SIM_CS).LastWriteTime -gt (Get-Item -LiteralPath $env:SIM_EXE).LastWriteTime) { exit 1 }" || del /q "%SIM_EXE%"
 if not exist "%~dp0programa\SimuladorMIG.exe" (
     set "CSC=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     if not exist "%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" set "CSC=%SystemRoot%\Microsoft.NET\Framework\v4.0.30319\csc.exe"
@@ -20,5 +24,7 @@ set "SIM_MIG_SUPLIDORES=%~dp0programa\suplidores_prueba.txt"
 set "SIM_MIG_INICIO=login"
 set "SIM_MIG_USUARIO=prueba"
 set "SIM_MIG_CLAVE=prueba123"
-set "SIM_MIG_EMPRESAS=91   EMPRESA DEMO SRL|92   SERVICIOS DEMO DEL CARIBE SA"
+rem Como el MIG de verdad: despues del usuario pide la compania (COMPANIAS + ELEGIR) y sale el aviso de comprobantes
+set "SIM_MIG_COMPANIAS=91   EMPRESA DEMO SRL|92   SERVICIOS DEMO DEL CARIBE SA"
+set "SIM_MIG_AVISO_NCF=1"
 start "" "%~dp0programa\SimuladorMIG.exe"

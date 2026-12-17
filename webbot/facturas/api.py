@@ -12,6 +12,9 @@
     POST   facturas/registrar       registra en MIG lo del último análisis que salió OK
     POST   facturas/detener
     POST   facturas/abrir           {que: excel | carpeta | suplidores | documento, ruta}
+    PUT    facturas/programa        {activo, hora, dias}  → crea (o quita) la tarea de Windows «BotWeb\\Facturas»
+
+La tarea ejecuta `bot.py --facturas` (`correr_sin_ventana`): lo mismo que el botón «Analizar», sin ventana.
 """
 
 import os
@@ -20,6 +23,8 @@ from . import clave as mod_clave
 from . import motor
 
 _corrida = motor.Corrida()
+TAREA = "Facturas"
+_ejecutor = None          # las pruebas ponen uno falso: nunca crean tareas de Windows de verdad
 
 
 class ErrorFacturasApi(Exception):
@@ -58,7 +63,70 @@ def _todo(app):
         "puede_mig": not motor.falta_pywinauto(),
         "corrida": _corrida.estado(),
         "ultimo": motor.leer_ultimo(cd),
+        "tarea": estado_tarea() if a["programa"]["activo"] else None,
     }
+
+
+# ------------------------------------------------------------------ empezar sola a una hora
+def comando_tarea(app):
+    """`"…pythonw.exe" "…bot.py" --facturas` (con `--db` si la base de datos no es la de siempre)."""
+    from .. import RAIZ, programador
+    from ..almacen import ruta_por_defecto
+    linea = '"%s" "%s" --facturas' % (programador.ejecutable_python(), os.path.join(RAIZ, "bot.py"))
+    ruta = os.path.abspath(app.almacen.ruta)
+    if os.path.normcase(ruta) != os.path.normcase(ruta_por_defecto()):
+        linea += ' --db "%s"' % ruta
+    return linea
+
+
+def estado_tarea():
+    """{existe, proxima}: lo que dice el Programador de tareas de Windows (solo lee)."""
+    from .. import programador
+    for t in programador.listar_tareas(ejecutor=_ejecutor):
+        if t["nombre"] == TAREA:
+            return {"existe": True, "proxima": t["proxima"], "estado": t["estado"]}
+    return {"existe": False, "proxima": "", "estado": ""}
+
+
+def poner_tarea(app, programa):
+    """Crea o sustituye la tarea (o la quita si no está activo).  La persona lo pidió al pulsar «Guardar horario»."""
+    from .. import programador
+    try:
+        if programa["activo"]:
+            prog = {"reglas": [{"tipo": "semanal", "dias": programa["dias"], "horas": [programa["hora"]]}]}
+            xml = programador.construir_xml_tarea(prog, comando_tarea(app), nombre=TAREA,
+                                                  descripcion="Bot Web: leer las facturas nuevas (y registrarlas en MIG)")
+            programador.crear_con_xml(TAREA, xml, confirmado=True, ejecutor=_ejecutor)
+        elif estado_tarea()["existe"]:
+            programador.borrar(TAREA, confirmado=True, ejecutor=_ejecutor)
+    except programador.ErrorProgramador as e:
+        raise ErrorFacturasApi("No se pudo programar en Windows: %s" % e)
+
+
+def correr_sin_ventana(carpeta_datos_, base_descargas, log=print):
+    """Lo que hace la tarea programada: leer lo nuevo (y registrar en MIG si está puesto), sin ventana.
+    0 = bien, 1 = no se pudo (el motivo va al registro)."""
+    a = motor.leer_ajustes(carpeta_datos_)
+    faltan = motor.faltan_piezas(a["lector"])
+    if faltan:
+        log("Faltan piezas para leer facturas (%s): vuelve a abrir «Instalar Bot Web»." % ", ".join(faltan))
+        return 1
+    if not a["carpetas_entrada"]:
+        log("No hay ninguna carpeta de facturas en los ajustes.")
+        return 1
+    c = motor.Corrida()
+    try:
+        c.lanzar(carpeta_datos=carpeta_datos_, carpetas=[motor.resolver_carpeta(x, base_descargas) for x in a["carpetas_entrada"]],
+                 salida=motor.resolver_carpeta(a["carpeta_salida"] or "Facturas analizadas", base_descargas),
+                 modelo=a["modelo"], api_key=mod_clave.obtener(), forzar=False,
+                 registrar_mig=bool(a["mig"]["auto"]) and not motor.falta_pywinauto())
+    except motor.ErrorFacturas as e:
+        log(str(e))
+        return 1
+    c.hilo.join()
+    for linea in c.lineas:
+        log(linea)
+    return 1 if isinstance(c.resultado, dict) and c.resultado.get("error") else 0
 
 
 def atender(app, metodo, partes, datos, q):
@@ -117,6 +185,14 @@ def _atender(app, metodo, partes, datos):
             raise ErrorFacturasApi("Falta la pieza «pywinauto» para manejar MIG: vuelve a abrir el instalador de Bot Web")
         _corrida.lanzar(funcion=motor.registrar_en_mig, carpeta_datos=cd)
         return {"corrida": _corrida.estado()}
+    if accion == "programa" and metodo == "PUT":
+        a = motor.leer_ajustes(cd)
+        nuevo = motor._programa(dict(a["programa"], **(datos or {})))
+        if nuevo["activo"] and not a["carpetas_entrada"]:
+            raise ErrorFacturasApi("Primero elige la carpeta de las facturas y pulsa «Guardar ajustes»")
+        poner_tarea(app, nuevo)                                 # primero Windows: si falla, no se guarda nada
+        motor.guardar_ajustes(cd, {"programa": nuevo})
+        return _todo(app)
     if accion == "detener" and metodo == "POST":
         _corrida.parar.set()
         return {"corrida": _corrida.estado()}

@@ -35,6 +35,20 @@ todo.  «Facturas» ya es parte del programa: el botón «Actualizar» de Bot We
 Para volver a leer las facturas que ya salieron en ERROR: en «Facturas», activar «Volver a analizar también las ya
 vistas» antes de analizar.
 
+En la PC con el MIG de verdad, al registrar:
+  - Si MIG está cerrado, el bot lo abre desde su acceso directo del Escritorio («Programa de MIG» puede quedar vacío;
+    si el acceso directo no se llama MIG, elegirlo ahí con «Elegir…»).
+  - Con «Entrar solo a MIG» (usuario y contraseña guardados) entra solo; si no, espera a que entres tú.
+  - En la ventana «COMPAÑIAS» elige la empresa de la factura (por ejemplo 01) y pulsa ELEGIR.
+  - Cierra el aviso «Comprobantes Fiscales» (números agotados) y lo anota en el resultado.
+  - Las empresas tienen que estar escritas en «Nuestras empresas» con el mismo código que en MIG (01, 02…).
+  Mientras registra no hay que tocar el ratón ni el teclado.
+
+Para que empiece sola a una hora: en «Facturas» → panel «Analizar» → «Empezar sola a una hora»: marcar «Empezar
+sola», poner la hora y los días y pulsar «Guardar horario». A esa hora lee las facturas nuevas y, si está marcado
+«Registrar en MIG al terminar de leer las facturas», las registra. La PC tiene que estar encendida, con la sesión de
+Windows abierta y sin bloquear. Para quitarlo: desmarcar «Empezar sola» y «Guardar horario».
+
 
 2 - MIG de prueba (para probar sin MIG).zip   (solo para probar)
 ----------------------------------------------------------------

@@ -437,7 +437,7 @@ class TestPantalla(BaseFacturasApi):
         pg.goto(self.srv.url_con_token("facturas"), wait_until="load")
         pg.wait_for_selector("text=Carpetas y ajustes", timeout=20000)
         texto = pg.inner_text("#contenido")
-        for t in ("Cómo se leen las fotos", "Analizar", "Registrar en MIG"):
+        for t in ("Cómo se leen las fotos", "Analizar", "Registrar en MIG", "Empezar sola a una hora", "Guardar horario"):
             self.assertIn(t, texto)
         self.assertNotIn(CLAVE_FALSA, pg.content())
         self.assertEqual(pg.locator('nav a[data-ruta="facturas"]').count(), 1)

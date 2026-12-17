@@ -153,7 +153,7 @@ public static class InspNativo {
 
 $SinEspera = ($env:INSP_SIN_ESPERA -eq '1')
 $Patrones = @('SCP', 'SCG', 'MENU PRINCIPAL', 'COMPAÑIAS', 'COMPANIAS', 'MIG', 'Login', 'Registro', 'Consulta',
-              'INGRESO', 'ACCESO', 'ENTRADA', 'SESION', 'SESIÓN', 'CONTRASE', 'USUARIO')   # y la pantalla de entrada
+              'INGRESO', 'ACCESO', 'ENTRADA', 'SESION', 'SESIÓN', 'CONTRASE', 'USUARIO', 'COMPROBANTES')   # entrada y avisos
 # Nunca los navegadores ni Windows (podrían tener un título parecido)
 $NoSonMig = @('chrome', 'msedge', 'firefox', 'opera', 'brave', 'iexplore', 'msedgewebview2', 'explorer', 'claude',
               'ApplicationFrameHost', 'SystemSettings', 'Code', 'powershell', 'cmd', 'WindowsTerminal')
