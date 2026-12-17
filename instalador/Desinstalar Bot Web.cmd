@@ -133,8 +133,9 @@ function Borrar-Credenciales {
     # keyring guarda cada contraseña del bot como «BotWeb» o «<nombre>@BotWeb» (credenciales genéricas).
     Add-Type -TypeDefinition $CodigoCredenciales -Language CSharp
     $borradas = 0
+    $servicios = @($Servicio, "$Servicio-Facturas")          # (la clave de Claude y la contraseña de MIG de Facturas)
     foreach ($t in [BotWebCredenciales]::Genericas()) {
-        if ($t -eq $Servicio -or $t.EndsWith('@' + $Servicio)) {
+        if (@($servicios | Where-Object { $t -eq $_ -or $t.EndsWith('@' + $_) }).Count -gt 0) {
             if ([BotWebCredenciales]::Borrar($t)) { $borradas++ }
         }
     }

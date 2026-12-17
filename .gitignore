@@ -25,3 +25,7 @@ instalador/*.rar
 # v4.1: la conexión con InvScan (lleva el token): NUNCA al repositorio
 invscan_conexion.json
 instalador/invscan_conexion.json
+
+# v4.4: lo que crea el «MIG de prueba» al usarlo (el programa se compila solo; lo registrado en él)
+instalador/MIG de prueba/datos/
+instalador/MIG de prueba/programa/SimuladorMIG.exe

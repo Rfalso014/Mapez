@@ -1,0 +1,59 @@
+﻿BOT WEB CON FACTURAS — QUÉ HAY AQUÍ Y EN QUÉ ORDEN
+==================================================
+
+Lo que hace: lee las fotos o escaneos de las facturas de gastos (RNC, NCF, montos, ITBIS), comprueba que cuadren con
+las reglas de la DGII, prepara un Excel y, si se quiere, las registra en MIG 5.0
+(Cuentas por pagar → Transacciones → Registro de créditos), como lo hace la contabilidad.
+Lee en la misma PC, sin IA y sin cuentas de pago.
+
+
+0 - Borrar todo antes de instalar   (para empezar la prueba desde cero)
+----------------------------------------------------------------------
+Antes de instalar, para que no quede nada de la instalación ni de las pruebas anteriores.
+  1. Cerrar Bot Web y el MIG de prueba si están abiertos.
+  2. Extraer el .zip grande y, dentro de la carpeta «0 - Borrar todo antes de instalar», doble clic en
+     «Borrar todo (Bot Web y las pruebas)».  Dice lo que va a borrar; para seguir hay que escribir BORRAR.
+Borra: Bot Web entero (programa, reportes, flujos, descargas, facturas ya analizadas, empresas y carpetas de
+Facturas, la clave y la contraseña de MIG guardadas, accesos directos y tareas del bot) y las carpetas del
+«MIG de prueba» que haya en el Escritorio, Descargas o Documentos, con lo registrado en él.
+NO borra: las fotos de las facturas, Python ni el MIG de verdad.
+Antes de borrar deja en el Escritorio «Respaldo Bot Web antes de borrar (fecha).zip» con los datos del Bot Web
+anterior, por si hiciera falta algo de él.  Si no hace falta, se puede borrar ese .zip.
+Después de instalar hay que volver a escribir en «Facturas» las empresas, las carpetas y, si se usa, el acceso a MIG.
+
+
+1 - Bot Web con Facturas.zip   (el programa)
+--------------------------------------------
+Va en la PC donde se va a usar (también si ya tiene el Bot Web viejo: se actualiza y conserva todo).
+  1. Clic derecho sobre el .zip → «Extraer todo».  IMPORTANTE: no abrirlo desde dentro del .zip.
+  2. Entrar en la carpeta «Bot Web» y doble clic en «Instalar Bot Web».
+     Si Windows avisa «Windows protegió su PC»: «Más información» → «Ejecutar de todas formas».
+  3. Esperar a que diga «¡Listo!».  Hace falta Internet durante la instalación.
+  4. Abrir Bot Web (icono del Escritorio) → sección «Facturas».
+Si ya estaba instalado Bot Web (con o sin Facturas), instalar esta encima de la misma forma: se actualiza y conserva
+todo.  «Facturas» ya es parte del programa: el botón «Actualizar» de Bot Web la conserva.
+Para volver a leer las facturas que ya salieron en ERROR: en «Facturas», activar «Volver a analizar también las ya
+vistas» antes de analizar.
+
+
+2 - MIG de prueba (para probar sin MIG).zip   (solo para probar)
+----------------------------------------------------------------
+Para probar todo en una PC que NO tiene MIG: imita las pantallas de MIG y trae 30 facturas inventadas.
+Extraer el .zip y seguir «LEEME - cómo hacer la prueba.txt» que va dentro.  La primera vez que se abre, el MIG de
+prueba se prepara solo con lo que trae Windows (tarda unos segundos).
+NO usarlo en la PC que tiene el MIG de verdad.
+
+
+3 - Inspeccionar MIG   (en la PC que SÍ tiene MIG)
+--------------------------------------------------
+Sirve para ajustar el bot a las pantallas del MIG de verdad. Solo mira: no escribe, no pulsa nada y nunca lee
+contraseñas. Seguir «LEEME - Inspeccionar MIG.txt» (son 5 pasos, uno por pantalla, empezando por la pantalla de
+entrada de MIG) y devolver la carpeta «Inspeccion MIG» que queda en el Escritorio, comprimida.
+Hasta que se haga esto, el registro en MIG de verdad no está probado: leer las facturas y sacar el Excel sí funciona.
+
+
+Pendiente de la contabilidad
+----------------------------
+- Facturas de personas físicas (con cédula, por ejemplo un abogado o un técnico): ¿se registran con retención 00
+  como las demás, o llevan retención de ITBIS e ISR y se hacen a mano?  Mientras tanto quedan en «REVISAR» y no se
+  registran solas.

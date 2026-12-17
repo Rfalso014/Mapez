@@ -1,0 +1,58 @@
+INSPECCIONAR MIG — qué es y cómo usarlo
+========================================
+
+Para que Bot Web pueda registrar las facturas en MIG solo (Cuentas por pagar → Registro de créditos), hace falta
+saber cómo están hechas por dentro las pantallas de MIG: el nombre de cada campo y de cada botón.
+
+«Inspeccionar MIG.cmd» SOLO MIRA las ventanas de MIG:
+  - no escribe nada, no pulsa ningún botón y no toca la base de datos;
+  - NUNCA lee los campos de contraseña;
+  - guarda lo que ve, con una imagen de cada ventana, en el Escritorio: carpeta «Inspeccion MIG».
+
+No hace falta instalar nada. Funciona en Windows 10 y 11.
+
+
+QUÉ HACER (en la PC donde está MIG)
+-----------------------------------
+Copia «Inspeccionar MIG.cmd» a esa PC (por ejemplo, al Escritorio). Luego hazlo CINCO veces, una por cada pantalla.
+Ábrelo con doble clic cada vez: espera 5 segundos y lee lo que haya abierto en MIG en ese momento.
+
+  0) La pantalla de entrada (para que el bot pueda entrar solo)
+     - Cierra MIG y vuelve a abrirlo. Quédate en la pantalla donde pide el usuario y la contraseña, SIN entrar.
+     - NO escribas la contraseña (de todas formas, los campos de contraseña nunca se leen).
+     - Abre «Inspeccionar MIG.cmd».
+     - Si al entrar MIG pide la empresa en otra ventana, haz lo mismo con esa ventana.
+
+  1) Pantalla vacía
+     - Abre MIG, entra con tu usuario y elige una de tus empresas.
+     - Ve a Cuentas por pagar → Transacciones → Registro de créditos (ventana «SCP- Creditos»).
+     - Déjala vacía y abre «Inspeccionar MIG.cmd».
+
+  2) Buscar suplidor
+     - En esa pantalla pulsa la lupa de «Cod. Suplidor» (se abre «SCP Consulta Suplidores»).
+     - Escribe parte de un nombre para que salgan suplidores en la lista.
+     - Abre «Inspeccionar MIG.cmd» otra vez.
+
+  3) Factura llenada, SIN SALVAR
+     - Elige un suplidor y llena una factura de prueba como lo haces siempre: número, tipo de comprobante,
+       número NCF, fecha, montos e ITBIS.
+     - NO pulses «Salvar».
+     - Abre «Inspeccionar MIG.cmd» otra vez.
+     - Después, cancela esa factura.
+
+  4) El menú
+     - Deja a la vista el MENU PRINCIPAL con el menú de Cuentas por pagar abierto.
+     - Abre «Inspeccionar MIG.cmd» otra vez.
+
+Al terminar, en el Escritorio habrá una carpeta «Inspeccion MIG» con 5 subcarpetas (una por cada vez).
+Clic derecho en «Inspeccion MIG» → Enviar a → Carpeta comprimida, y manda ese .zip.
+
+Si además tienes las capturas de los pasos (lo que pasa al pulsar Salvar: la pregunta, la impresión…), mándalas
+también. Ahí hay que cancelar, o anular después la factura de prueba.
+
+
+SI ALGO SALE MAL
+----------------
+- «No encontré ninguna ventana de MIG abierta»: MIG tiene que estar abierto y con la sesión iniciada.
+- Si Windows avisa de que el archivo viene de Internet: clic derecho → Propiedades → marcar «Desbloquear» → Aceptar.
+- La ventana negra se cierra con Intro.

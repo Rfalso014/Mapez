@@ -18,7 +18,7 @@ RAPIDAS = [
     "test_almacen", "test_flujo", "test_gui", "test_gui_v23", "test_nuevas", "test_plantillas", "test_programador",
     "test_secretos", "test_v23", "test_v30", "test_v31", "test_v32", "test_v33", "test_v34", "test_v34_correo",
     "test_v35_diseno", "test_v361_tareas", "test_v37_archivo", "test_v37_avisos", "test_v37_instalador", "test_v38_erp",
-    "test_v39_actualizar", "test_v39_interfaz", "test_v39_menu", "test_v39_periodos",
+    "test_v39_actualizar", "test_v39_interfaz", "test_v39_menu", "test_v39_periodos", "test_v44_facturas",
 ]
 
 

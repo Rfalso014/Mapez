@@ -1,0 +1,92 @@
+﻿MIG DE PRUEBA — para probar Bot Web (Facturas) en una PC que NO tiene MIG
+========================================================================
+
+Qué es
+------
+«Abrir MIG de prueba» abre un programa que IMITA las pantallas de MIG 5.0 que usa el bot:
+  - INGRESO AL SISTEMA (usuario, contraseña y empresa)
+  - MENU PRINCIPAL → Cuentas por pagar → Transacciones → Registro de créditos («SCP- Creditos»)
+  - la búsqueda de suplidores, las preguntas «¿Desea salvar?» y «¿Desea imprimir?».
+Todo es INVENTADO: las empresas, los suplidores, las cuentas y las 30 facturas de la carpeta «Facturas de prueba».
+Lo que se «registra» se guarda solo en la carpeta «datos» de aquí. No toca ningún MIG de verdad.
+
+Usuario: prueba        Contraseña: prueba123
+Empresas del MIG de prueba:  91 EMPRESA DEMO SRL   y   92 SERVICIOS DEMO DEL CARIBE SA
+
+
+IMPORTANTE
+----------
+- NO lo uses en la PC donde está el MIG de verdad: sus ventanas se llaman igual que las de MIG.
+- Al terminar la prueba, quita de Bot Web las empresas 91 y 92 y cambia «Entrar solo a MIG» (ver «Después de la
+  prueba», abajo).
+
+
+PASOS
+-----
+1. Copia la carpeta «MIG de prueba» a la PC (por ejemplo a Documentos). No la uses dentro del .zip:
+   primero clic derecho → «Extraer todo».
+   Si Windows avisa «Windows protegió su PC» al abrirlo: «Más información» → «Ejecutar de todas formas».
+
+2. Abre Bot Web → Facturas → «Carpetas y ajustes»:
+   - Carpeta donde llegan las facturas: elige  ...\MIG de prueba\Facturas de prueba
+   - Empresas: añade estas dos líneas (debajo de las que ya haya):
+         91 | EMPRESA DEMO SRL | 131999999
+         92 | SERVICIOS DEMO DEL CARIBE SA | 131888887
+   - Pulsa «Guardar ajustes».
+
+3. En «Registrar en MIG»:
+   - Marca «Registrar en MIG al terminar de leer las facturas».
+   - Para ver más casos, marca también «Incluir también las que salieron REVISAR».
+   - Marca «Entrar solo a MIG» y pon:
+         Usuario de MIG:   prueba
+         Contraseña:       prueba123
+         Programa de MIG:  ...\MIG de prueba\Abrir MIG de prueba.cmd    (con «Elegir…»)
+     y pulsa «Guardar acceso a MIG».
+   (Si prefieres entrar tú: abre «Abrir MIG de prueba», entra con prueba / prueba123 y elige la empresa 91.)
+
+4. En «Analizar» pulsa «Leer facturas nuevas y registrarlas en MIG».
+   - Primero lee las 30 fotos (unos 10–20 segundos cada una).
+   - Después abre el MIG de prueba, entra solo y registra. MIENTRAS REGISTRA NO TOQUES EL RATÓN NI EL TECLADO.
+
+5. Mira el resultado:
+   - En Bot Web, «Último análisis»: cada factura con su estado y, si fue a MIG, «en MIG» o el motivo de por qué no.
+   - «Abrir Excel»: todas las facturas leídas.
+   - «Ver lo registrado en el MIG de prueba»: la tabla de lo que quedó guardado en el MIG de prueba.
+
+
+QUÉ DEBERÍA PASAR (más o menos: las fotos son difíciles a propósito)
+-------------------------------------------------------------------
+(Así salió al probarlo, con «Incluir también REVISAR» marcado: 20 registradas, todas con los montos correctos.)
+- Salen OK y se registran solas: 02, 03, 04 y 08 (facturas claras o con código QR).
+- La mayoría salen «REVISAR» porque el bot pide comparar con el papel las que no traen QR. Con
+  «Incluir también REVISAR» marcado también se registran: 01, 05, 06, 07, 09, 10, 11, 13, 14, 23, 25 a 30.
+  OJO con la 14: es de un profesional persona física (cédula). Sale en REVISAR con el aviso «verificar si aplican
+  retenciones», y si se incluyen las REVISAR se registra con la retención en 00. Eso lo debe decidir la contadora.
+- No se registran, y Bot Web dice por qué:
+    12  es de la empresa 92 y MIG está abierto en la 91 («cambia de empresa en MIG»)
+    15  está en dólares (se hace a mano)
+    16  cotización y 17 conduce: no son facturas
+    18  es una VENTA de nuestra empresa, no una compra
+    19  factura de consumo sin RNC del cliente: no se sabe de qué empresa es
+    20 y 24  el suplidor (ELECTRO SUMINISTROS) no tiene cuenta contable en MIG: la pone la contadora
+    21  talonario escrito a mano: no se lee bien
+    22  foto borrosa: no se lee el RNC del cliente, así que no se sabe de qué empresa es
+- La misma factura nunca se registra dos veces: si vuelves a pulsar «Registrar en MIG ahora», dice que no hay
+  facturas nuevas.
+- Para probar la contraseña mala: cambia la contraseña en «Entrar solo a MIG», cierra el MIG de prueba y registra:
+  MIG avisa una sola vez y el bot no insiste.
+
+
+EMPEZAR DE CERO
+---------------
+«Empezar de cero (borrar lo registrado en el MIG de prueba)» vacía el MIG de prueba. Bot Web igual recuerda lo que
+ya registró y no lo repite (es la protección contra duplicados). Para repetir la prueba completa conviene usar otra
+PC o pedir que se limpie.
+
+
+DESPUÉS DE LA PRUEBA
+--------------------
+En Bot Web → Facturas:
+- Empresas: borra las líneas 91 y 92 y pulsa «Guardar ajustes».
+- Carpeta donde llegan las facturas: pon la carpeta de verdad (la del escáner).
+- «Entrar solo a MIG»: pon el usuario, la contraseña y el programa del MIG de verdad (o desmárcalo).

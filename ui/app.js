@@ -78,6 +78,7 @@
     mapear: 'M12 12m-7 0a7 7 0 1 0 14 0a7 7 0 1 0-14 0M12 2.5v5M12 16.5v5M2.5 12h5M16.5 12h5',
     vigilancia: 'M12 12m-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0M12 12m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0M12 12 18 6',
     correo: 'M3 6h18v12H3zM3 7l9 6 9-6',
+    facturas: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h4',
     accesos: 'M8 14a4 4 0 1 1 3.5-6H21v3h-2v3h-3v-3h-4.5A4 4 0 0 1 8 14z',
     historial: 'M12 12m-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0M12 8v4l3 2',
     ajustes: 'M12 12m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1',
@@ -2150,7 +2151,7 @@
   // ================================================================== páginas
   const RUTAS = {};
   const NOMBRES = { inicio: 'Inicio', reportes: 'Reportes', editor: 'Editor de pasos', grabar: 'Grabar un reporte',
-                    mapear: 'Mapear página', vigilancia: 'Vigilancia', correo: 'Correo', accesos: 'Accesos', historial: 'Historial', ajustes: 'Ajustes' };
+                    mapear: 'Mapear página', vigilancia: 'Vigilancia', correo: 'Correo', facturas: 'Facturas', accesos: 'Accesos', historial: 'Historial', ajustes: 'Ajustes' };
   // Vistas que se quedan vivas al cambiar de sección (la clave es la ruta completa: «paginas», no «paginas/3»)
   const VIVAS = ['inicio', 'reportes', 'vigilancia', 'correo', 'accesos', 'historial', 'grabar', 'mapear'];
   E.ruta = '';
@@ -5689,6 +5690,265 @@
         if (ev.tipo === 'acceso_probado' || (ev.tipo === 'aviso' && /clave|acceso/.test(ev.aviso || '')) || (ev.tipo === 'trabajo' && ev.estado !== 'en_curso')) pronto();
       },
     };
+  };
+
+  // ------------------------------------------------------------------ v4.4: Facturas
+  // Lee las carpetas elegidas (sin tocar nada en ellas): cada PDF/foto/XML nuevo se lee en esta PC (OCR + QR, sin IA) o
+  // con Claude, se valida (RNC, NCF, ITBIS, totales, duplicados) y queda un Excel con los campos de MIG y el asiento; si se
+  // quiere, se registra en MIG.  La clave de Claude y la contraseña de MIG se guardan cifradas en el Administrador de
+  // credenciales de Windows y nunca vuelven a la pantalla (de la clave, solo sus 4 últimos caracteres).
+  RUTAS.facturas = async (c) => {
+    let d = await api('GET', 'facturas');
+    let sondeo = null;
+    const COLOR = { OK: 'ok', REVISAR: 'aviso', ERROR: 'error', DUPLICADA: 'error', 'NO ES FACTURA': '', 'VENTA PROPIA': '', DETENIDO: 'aviso' };
+    const dinero = (n, m) => (n === null || n === undefined) ? '—' : (m && m !== 'DOP' ? m + ' ' : 'RD$ ') +
+      Number(n).toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    // --- piezas que faltan (si el instalador es antiguo)
+    const cajaPiezas = h('div');
+    // --- 0. cómo se leen las fotos (v4.4: sin IA por defecto)
+    const cajaLector = h('div');
+    const pintarLector = () => {
+      const sel = h('select', { 'data-facturas-lector': '1' },
+        h('option', { value: 'local', selected: d.ajustes.lector !== 'claude' }, 'En esta PC, sin IA (gratis, sin cuenta ni internet)'),
+        h('option', { value: 'claude', selected: d.ajustes.lector === 'claude' }, 'Con Claude (lee mejor; necesita una clave de API de pago)'));
+      sel.addEventListener('change', async () => {
+        try { d = await api('PUT', 'facturas/ajustes', { lector: sel.value }); pintarTodo(); } catch (e) { errorToast(e); }
+      });
+      cajaLector.replaceChildren(panel('Cómo se leen las fotos', h('div', { class: 'formulario' }, h('label', null, 'Leer'), sel),
+        h('p', { class: 'ayuda' }, d.ajustes.lector === 'claude'
+          ? 'Cada foto se manda a Claude (unos centavos de dólar por factura).'
+          : 'Lee el texto (OCR) y el código QR de las facturas electrónicas en esta misma PC, y comprueba el RNC, el NCF y que subtotal + ITBIS = total. Si algo no cuadra o no se lee bien, la factura queda en «REVISAR» y no se registra sola.')));
+    };
+
+    // --- 1. clave (solo con Claude)
+    const cajaClave = h('div');
+    const pintarClave = () => {
+      if (d.ajustes.lector !== 'claude') { cajaClave.replaceChildren(); return; }
+      const k = d.clave;
+      const cc = campoClave('', 'Clave de la API de Claude');
+      cc.inp.placeholder = k.guardada ? 'Escribe otra para cambiarla' : 'sk-ant-…';
+      cc.inp.setAttribute('data-facturas-clave', '1');
+      const guardar = async () => {
+        try { const r = await api('PUT', 'facturas/clave', { clave: cc.inp.value }); d.clave = r.clave; toast('Clave guardada (cifrada)', 'ok'); pintarClave(); }
+        catch (e) { errorToast(e); }
+      };
+      cc.inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') guardar(); });
+      cajaClave.replaceChildren(panel(h('span', null, 'Clave de Claude ', k.guardada ? chip('guardada ····' + k.final, 'ok') : chip('falta', 'aviso')),
+        h('p', { class: 'ayuda' }, 'Se guarda cifrada en el Administrador de credenciales de Windows de este equipo (como las contraseñas de Accesos). Nunca se muestra ni se guarda en ningún archivo. Se crea en platform.claude.com.'),
+        cc.caja,
+        h('div', { class: 'fila' },
+          boton('Guardar clave', guardar, 'primario', { 'data-facturas-guardar-clave': '1' }),
+          k.guardada ? boton('Probar', async (ev) => {
+            const b = ev.currentTarget; b.disabled = true;
+            try { const r = await api('POST', 'facturas/clave/probar', {}); toast(r.mensaje, 'ok'); } catch (e) { errorToast(e); } finally { b.disabled = false; }
+          }) : null,
+          k.guardada ? boton('Borrar', async () => {
+            if (!(await confirmar('Borrar la clave', 'Se borra la clave de Claude de este equipo. Para volver a analizar facturas habrá que escribirla otra vez. ¿Seguro?', 'Borrar', true))) return;
+            try { const r = await api('DELETE', 'facturas/clave'); d.clave = r.clave; pintarClave(); } catch (e) { errorToast(e); }
+          }, 'peligro') : null)));
+    };
+
+    // --- 2. carpetas y ajustes
+    const cajaAjustes = h('div');
+    const pintarAjustes = () => {
+      const a = d.ajustes;
+      const filas = h('div', { class: 'vista', 'data-facturas-carpetas': '1' });
+      const filaCarpeta = (valor) => {
+        const inp = h('input', { type: 'text', value: valor || '', placeholder: 'C:\\…\\Facturas', 'data-facturas-entrada': '1' });
+        const fila = h('div', { class: 'fila' }, h('div', { class: 'crece' }, campoRuta(inp, { titulo: 'Carpeta donde llegan las facturas' })),
+          boton('✕', () => fila.remove(), 'chico', { title: 'Quitar esta carpeta', 'aria-label': 'Quitar esta carpeta' }));
+        fila.inp = inp;
+        return fila;
+      };
+      (a.carpetas_entrada.length ? a.carpetas_entrada : ['']).forEach((x) => filas.appendChild(filaCarpeta(x)));
+      const salida = h('input', { type: 'text', value: a.carpeta_salida || '', placeholder: d.salida_defecto, 'data-facturas-salida': '1' });
+      const modelo = h('select', { 'data-facturas-modelo': '1' }, ...d.modelos.map((m) => h('option', { value: m.id, selected: m.id === a.modelo }, m.nombre)));
+      const cta = a.cuentas;
+      const cuenta = (k, ph) => h('input', { type: 'text', value: cta[k] || '', placeholder: ph || '', style: 'width:12em', 'data-cuenta': k });
+      const cuentas = { proveedores: cuenta('proveedores'), itbis_compras: cuenta('itbis_compras'), gasto_por_defecto: cuenta('gasto_por_defecto', 'PENDIENTE'),
+                        itbis_retenido: cuenta('itbis_retenido', 'PENDIENTE'), isr_retenido: cuenta('isr_retenido', 'PENDIENTE') };
+      const empresas = h('textarea', { rows: '6', 'data-facturas-empresas': '1', placeholder: '01 | NOMBRE DE LA EMPRESA | RNC' },
+        a.empresas.map((e) => [e.codigo, e.nombre, e.rnc].join(' | ')).join('\n'));
+      const guardar = async () => {
+        const n = {
+          carpetas_entrada: [...filas.children].map((f) => f.inp.value.trim()).filter(Boolean),
+          carpeta_salida: salida.value.trim(), modelo: modelo.value,
+          cuentas: Object.fromEntries(Object.entries(cuentas).map(([k, i]) => [k, i.value.trim()])),
+          empresas: empresas.value.split('\n').map((l) => l.split('|').map((x) => x.trim())).filter((p) => p.some(Boolean))
+            .map((p) => ({ codigo: p[0] || '', nombre: p[1] || '', rnc: (p[2] || '').replace(/\D/g, '') })),
+        };
+        try { d = await api('PUT', 'facturas/ajustes', n); toast('Ajustes de facturas guardados', 'ok'); pintarAjustes(); pintarMig(); } catch (e) { errorToast(e); }
+      };
+      const ef = (t, ctl, ayuda) => [h('label', null, t), ayuda ? h('div', null, ctl, h('div', { class: 'ayuda' }, ayuda)) : ctl];
+      cajaAjustes.replaceChildren(panel('Carpetas y ajustes',
+        h('p', { class: 'ayuda' }, 'Carpetas donde llegan las facturas: fotos o escaneos (JPG, PNG, HEIC de iPhone, TIFF, PDF) o XML de e-CF. Por ejemplo, la carpeta del escáner o la de una acción de Correo de este bot. Solo se leen: no se mueve ni se borra nada.'),
+        filas,
+        h('div', { class: 'fila' }, boton('＋ Añadir carpeta', () => filas.appendChild(filaCarpeta('')), 'chico', { 'data-facturas-anadir': '1' })),
+        h('div', { class: 'formulario' },
+          ef('Guardar resultados en', campoRuta(salida, { titulo: 'Carpeta de resultados (Excel)' }), 'Vacío = ' + d.salida_defecto),
+          d.ajustes.lector === 'claude' ? ef('Modelo', modelo, 'Opus lee mejor las fotos y los documentos difíciles.') : null,
+          ef('Cuenta proveedores', cuentas.proveedores), ef('Cuenta ITBIS en compras', cuentas.itbis_compras),
+          ef('Cuenta de gasto por defecto', cuentas.gasto_por_defecto, 'Si el suplidor no está en el catálogo.'),
+          ef('Cuenta ITBIS retenido', cuentas.itbis_retenido), ef('Cuenta ISR retenido', cuentas.isr_retenido),
+          ef('Empresas', empresas, 'Una por línea: código | nombre | RNC. Pon el RNC: sirve para saber a qué empresa va cada factura y para no confundir una VENTA nuestra con una compra.')),
+        h('div', { class: 'fila' },
+          boton('Guardar ajustes', guardar, 'primario', { 'data-facturas-guardar': '1' }),
+          boton('Catálogo de suplidores', async () => { try { await api('POST', 'facturas/abrir', { que: 'suplidores' }); } catch (e) { errorToast(e); } }, '',
+            { title: 'Abre el CSV con código de MIG, RNC, cuenta de gasto y tipo de gasto de cada suplidor' }))));
+    };
+
+    // --- 3. analizar
+    const cajaCorrida = h('div');
+    const forzar = h('input', { type: 'checkbox', 'data-facturas-forzar': '1' });
+    const pintarCorrida = () => {
+      const r = d.corrida;
+      const lineas = h('pre', { class: 'mono ayuda', style: 'white-space:pre-wrap;max-height:14em;overflow:auto;margin:0', 'data-facturas-lineas': '1' }, (r.lineas || []).join('\n'));
+      cajaCorrida.replaceChildren(panel('Analizar',
+        h('p', { class: 'ayuda' }, d.ajustes.lector === 'claude' ? 'Solo se analizan los documentos nuevos: los ya vistos no se vuelven a pagar. Cada factura cuesta unos centavos de dólar.' : 'Solo se leen los documentos nuevos (unos 10–20 segundos por foto).'),
+        r.en_curso ? h('div', null, h('strong', null, r.mensaje || 'Analizando…'),
+          r.total ? h('div', { class: 'progreso via' }, h('div', { style: 'width:' + Math.round(100 * r.hechos / r.total) + '%' })) : null) : null,
+        h('div', { class: 'fila' },
+          r.en_curso ? boton('Detener', async () => { try { await api('POST', 'facturas/detener', {}); } catch (e) { errorToast(e); } }, '', { 'data-facturas-detener': '1' })
+            : boton(d.ajustes.mig.auto && d.puede_mig ? '▶ Leer facturas nuevas y registrarlas en MIG' : '▶ Analizar facturas nuevas', analizar, 'primario', { 'data-facturas-analizar': '1' }),
+          r.en_curso ? null : h('label', { class: 'interruptor' }, forzar, h('span', null, 'Volver a analizar también las ya vistas'))),
+        (r.lineas || []).length ? lineas : null));
+      lineas.scrollTop = lineas.scrollHeight;
+    };
+    const vigilar = () => {
+      if (sondeo) return;
+      sondeo = setInterval(async () => {
+        try {
+          const e = await api('GET', 'facturas/estado');
+          d.corrida = e.corrida;
+          if (!e.corrida.en_curso) { clearInterval(sondeo); sondeo = null; if (e.ultimo) d.ultimo = e.ultimo; pintarUltimo(); pintarMig(); }
+          pintarCorrida();
+        } catch (err) { clearInterval(sondeo); sondeo = null; }
+      }, 1000);
+    };
+    async function analizar() {
+      if (d.ajustes.lector === 'claude' && !d.clave.guardada) { toast('Primero guarda la clave de Claude', 'aviso'); return; }
+      if (!d.ajustes.carpetas_entrada.length) { toast('Elige al menos una carpeta y pulsa «Guardar ajustes»', 'aviso'); return; }
+      try { const r = await api('POST', 'facturas/analizar', { forzar: forzar.checked }); d.corrida = r.corrida; pintarCorrida(); vigilar(); }
+      catch (e) { errorToast(e); }
+    }
+
+    // --- 3b. registrar en MIG (lo leído que salió OK)
+    const cajaMig = h('div');
+    const pintarMig = () => {
+      const m = d.ajustes.mig;
+      const ck = (k, texto, ayuda) => {
+        const i = h('input', { type: 'checkbox', checked: !!m[k], 'data-mig': k });
+        i.addEventListener('change', async () => {
+          try { d = await api('PUT', 'facturas/ajustes', { mig: { [k]: i.checked } }); pintarCorrida(); } catch (e) { errorToast(e); i.checked = !i.checked; }
+        });
+        return h('div', null, h('label', { class: 'interruptor' }, i, h('span', null, texto)), ayuda ? h('div', { class: 'ayuda' }, ayuda) : null);
+      };
+      // Imprimir el comprobante al salvar: una casilla por empresa (en unas se imprime y en otras no)
+      const imprimirPorEmpresa = () => {
+        const emp = (d.ajustes.empresas || []).filter((e) => e.codigo || e.nombre);
+        if (!emp.length) return ck('imprimir', 'Imprimir el comprobante al salvar');
+        const por = d.ajustes.imprimir_empresas || {};
+        const casilla = (e) => {
+          const k = e.codigo || e.nombre;
+          const i = h('input', { type: 'checkbox', checked: k in por ? !!por[k] : !!m.imprimir, 'data-mig-imprimir-empresa': k });
+          i.addEventListener('change', async () => {
+            const nuevo = Object.assign({}, d.ajustes.imprimir_empresas || {}, { [k]: i.checked });
+            try { d = await api('PUT', 'facturas/ajustes', { imprimir_empresas: nuevo }); } catch (err) { errorToast(err); i.checked = !i.checked; }
+          });
+          return h('div', null, h('label', { class: 'interruptor' }, i, h('span', null, [e.codigo, e.nombre].filter(Boolean).join(' - '))));
+        };
+        return h('div', null, h('div', null, h('strong', null, 'Imprimir el comprobante al salvar en:')),
+          ...emp.map(casilla),
+          ck('imprimir', 'Las facturas de las que no se sabe la empresa'));
+      };
+      const modo = h('select', { 'data-mig-modo': '1' },
+        h('option', { value: 'salvar', selected: m.salvar }, 'Llenar y SALVAR cada factura'),
+        h('option', { value: 'llenar', selected: !m.salvar }, 'Solo llenar (una a una: la revisas y pulsas SALVAR tú)'));
+      modo.addEventListener('change', async () => {
+        try { d = await api('PUT', 'facturas/ajustes', { mig: { salvar: modo.value === 'salvar' } }); } catch (e) { errorToast(e); }
+      });
+      // Entrar solo a MIG: usuario, contraseña (cifrada en Windows; nunca vuelve a la pantalla) y el programa
+      const entrarSolo = () => {
+        const e = d.ajustes.mig_entrar || {};
+        const activo = h('input', { type: 'checkbox', checked: !!e.activo, 'data-mig-entrar': '1' });
+        const usuario = h('input', { type: 'text', value: e.usuario || '', autocomplete: 'off', style: 'width:16em', 'data-mig-usuario': '1' });
+        const cc = campoClave('', 'Contraseña de MIG');
+        cc.inp.placeholder = d.mig_clave.guardada ? 'Guardada (escribe otra para cambiarla)' : 'Contraseña de MIG';
+        cc.inp.setAttribute('data-mig-contrasena', '1');
+        const programa = h('input', { type: 'text', value: e.programa || '', placeholder: 'C:\\…\\MIG.exe (o su acceso directo)', 'data-mig-programa': '1' });
+        const guardarAcceso = async () => {
+          try {
+            if (activo.checked && !usuario.value.trim()) { toast('Escribe el usuario de MIG', 'aviso'); return; }
+            if (activo.checked && !d.mig_clave.guardada && !cc.inp.value) { toast('Escribe la contraseña de MIG', 'aviso'); return; }
+            if (cc.inp.value) { const r = await api('PUT', 'facturas/mig_clave', { clave: cc.inp.value }); d.mig_clave = r.mig_clave; }
+            const r = await api('PUT', 'facturas/ajustes', { mig_entrar: { activo: activo.checked, usuario: usuario.value.trim(), programa: programa.value.trim() } });
+            r.mig_clave = d.mig_clave; d = r;
+            toast('Acceso a MIG guardado (la contraseña, cifrada)', 'ok'); pintarMig();
+          } catch (err) { errorToast(err); }
+        };
+        return h('div', { 'data-mig-acceso': '1' },
+          h('div', null, h('label', { class: 'interruptor' }, activo, h('span', null, 'Entrar solo a MIG')),
+            h('div', { class: 'ayuda' }, 'Si MIG está cerrado o en su pantalla de entrada, el bot lo abre, escribe el usuario y la contraseña y, si MIG pide la empresa, elige la de la factura. Lo que registre queda a nombre de este usuario. Si MIG no lo deja entrar, no lo vuelve a intentar hasta la próxima vez (para no bloquear el usuario).')),
+          h('div', { class: 'formulario' },
+            h('label', null, 'Usuario de MIG'), usuario,
+            h('label', null, h('span', null, 'Contraseña ', d.mig_clave.guardada ? chip('guardada', 'ok') : chip('falta', 'aviso'))),
+            h('div', null, cc.caja, h('div', { class: 'ayuda' }, 'Se guarda cifrada en el Administrador de credenciales de Windows de este equipo. Nunca se muestra ni se guarda en ningún archivo.')),
+            h('label', null, 'Programa de MIG'),
+            h('div', null, campoRuta(programa, { tipo: 'archivo', titulo: 'El programa de MIG', filtros: [['Programa o acceso directo', '*.exe *.lnk *.bat *.cmd'], ['Todos los archivos', '*.*']] }),
+              h('div', { class: 'ayuda' }, 'Para abrirlo si está cerrado. Vacío = el bot solo entra si MIG ya está abierto en su pantalla de entrada.'))),
+          h('div', { class: 'fila' },
+            boton('Guardar acceso a MIG', guardarAcceso, '', { 'data-mig-guardar-acceso': '1' }),
+            d.mig_clave.guardada ? boton('Borrar contraseña', async () => {
+              if (!(await confirmar('Borrar la contraseña de MIG', 'Se borra la contraseña de MIG de este equipo y el bot deja de entrar solo. ¿Seguro?', 'Borrar', true))) return;
+              try { const r = await api('DELETE', 'facturas/mig_clave'); d.mig_clave = r.mig_clave; pintarMig(); } catch (err) { errorToast(err); }
+            }, 'peligro', { 'data-mig-borrar-contrasena': '1' }) : null));
+      };
+      const listas = ((d.ultimo && d.ultimo.filas) || []).filter((f) => (f.estado === 'OK' || (m.incluir_revisar && f.estado === 'REVISAR')) && !(f.mig && f.mig.estado === 'registrada')).length;
+      cajaMig.replaceChildren(panel('Registrar en MIG',
+        h('p', { class: 'ayuda' }, 'Llena «Cuentas por pagar → Registro de créditos» como lo hace la contabilidad: busca el suplidor por RNC (tiene que existir en MIG y tener su cuenta contable), pone el tipo de comprobante y el NCF, la retención en 00, los montos y el ITBIS de la factura, y antes de salvar comprueba que lo que calcula MIG cuadra. MIG tiene que estar abierto con tu usuario en la empresa de la factura (o puesto «Entrar solo a MIG», abajo): si está en otra empresa o en una de prueba, esa factura no se registra (cambia de empresa y vuelve a pulsar «Registrar en MIG») y no hay que tocar el ratón ni el teclado mientras trabaja.'),
+        d.puede_mig ? null : h('div', { class: 'alerta aviso' }, 'Falta la pieza «pywinauto» para manejar MIG: vuelve a abrir «Instalar Bot Web».'),
+        ck('auto', 'Registrar en MIG al terminar de leer las facturas', 'Solo las que salen OK. Las demás quedan para revisarlas.'),
+        h('div', { class: 'formulario' }, h('label', null, 'Cómo'), modo),
+        imprimirPorEmpresa(),
+        ck('incluir_revisar', 'Incluir también las que salieron «REVISAR»', 'Tienen alguna alerta (por ejemplo, ITBIS distinto del 18 %). MIG igual comprueba que cuadren antes de salvar.'),
+        entrarSolo(),
+        h('div', { class: 'fila' },
+          boton('Registrar en MIG ahora' + (listas ? ' (' + listas + ')' : ''), async () => {
+            try { const r = await api('POST', 'facturas/registrar', {}); d.corrida = r.corrida; pintarCorrida(); vigilar(); } catch (e) { errorToast(e); }
+          }, listas ? 'primario' : '', { 'data-mig-registrar': '1', disabled: !d.puede_mig || d.corrida.en_curso || !listas }))));
+    };
+
+    // --- 4. último resultado
+    const cajaUltimo = h('div');
+    const CHIP_MIG = { registrada: ['en MIG', 'ok'], llenada: ['llenada en MIG', 'aviso'], omitida: ['no va a MIG', ''], error: ['MIG: no se registró', 'error'] };
+    const pintarUltimo = () => {
+      const u = d.ultimo;
+      if (!u) { cajaUltimo.replaceChildren(); return; }
+      const filas = (u.filas || []).map((f) => h('li', null,
+        h('div', { class: 'crece' },
+          h('div', null, f.archivo, ' ', chip(f.estado, COLOR[f.estado] || ''),
+            f.mig && CHIP_MIG[f.mig.estado] ? [' ', chip(CHIP_MIG[f.mig.estado][0], CHIP_MIG[f.mig.estado][1])] : null),
+          h('div', { class: 'sub mono' }, [f.suplidor, f.ncf, f.fecha, f.total !== null && f.total !== undefined ? dinero(f.total, f.moneda) : '', f.empresa].filter(Boolean).join(' · ')),
+          f.detalle ? h('div', { class: 'sub' }, f.detalle) : null,
+          f.mig && f.mig.estado !== 'registrada' && f.mig.motivo ? h('div', { class: 'sub', 'data-mig-motivo': '1' }, 'MIG: ' + f.mig.motivo) : null),
+        boton('Ver', async () => { try { await api('POST', 'facturas/abrir', { que: 'documento', ruta: f.ruta }); } catch (e) { errorToast(e); } }, 'chico')));
+      cajaUltimo.replaceChildren(panel('Último análisis (' + cuandoCorto(u.cuando) + ')',
+        h('p', null, u.mensaje || ''),
+        filas.length ? h('ul', { class: 'lista', 'data-facturas-resultado': '1' }, filas) : null,
+        h('div', { class: 'fila' },
+          u.excel ? boton('Abrir Excel', async () => { try { await api('POST', 'facturas/abrir', { que: 'excel' }); } catch (e) { errorToast(e); } }, 'primario') : null,
+          boton('📁 Abrir carpeta de resultados', async () => { try { await api('POST', 'facturas/abrir', { que: 'carpeta' }); } catch (e) { errorToast(e); } }))));
+    };
+
+    const pintarPiezas = () => cajaPiezas.replaceChildren(...((d.faltan_piezas || []).length ? [h('div', { class: 'alerta aviso' },
+      'Faltan piezas para leer facturas (' + d.faltan_piezas.join(', ') + '). Vuelve a abrir «Instalar Bot Web» para que las instale; el resto del bot funciona igual.')] : []));
+    c.appendChild(h('p', { class: 'ayuda' }, 'Lee las facturas dominicanas (NCF, e-CF, RNC, ITBIS) en esta PC o con Claude, comprueba que cuadren con las reglas de la DGII y prepara un Excel con los campos de MIG (SCP – Créditos) y el asiento sugerido. Si quieres, las registra en MIG.'));
+    c.append(cajaPiezas, cajaLector, cajaClave, cajaAjustes, cajaCorrida, cajaMig, cajaUltimo);
+    function pintarTodo() { pintarPiezas(); pintarLector(); pintarClave(); pintarAjustes(); pintarCorrida(); pintarMig(); pintarUltimo(); }
+    pintarTodo();
+    if (d.corrida.en_curso) vigilar();
+    return { alSalir() { if (sondeo) { clearInterval(sondeo); sondeo = null; } } };
   };
 
   // ------------------------------------------------------------------ Historial

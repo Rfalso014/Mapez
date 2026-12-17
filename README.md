@@ -1,8 +1,16 @@
-# Bot Web — descarga automática de reportes (versión 4.3)
+# Bot Web — descarga automática de reportes (versión 4.4)
 
 El bot **abre una página web, repite los pasos que tú le enseñes y descarga el reporte**, sin
 que tengas que estar delante. Puedes verlo trabajar o dejarlo **oculto**, y programarlo para que
 se ejecute solo a una hora. Puedes tener **varios reportes** guardados y ejecutarlos juntos.
+
+**Novedades de la 4.4** (detalles en §32)
+
+* **Sección «Facturas»** (§32): identifica facturas dominicanas (NCF, e-CF, RNC, ITBIS) con Claude y prepara un
+  Excel con los campos de MIG (SCP – Créditos) y el asiento sugerido. **Lee las fotos en la misma PC, sin IA ni
+  cuenta** (OCR + código QR + reglas de la DGII), o con Claude si hay clave. Eliges las carpetas con **📁 Elegir…** (solo
+  se leen) y la clave de Claude se guarda **cifrada** en el Administrador de credenciales de Windows. Puede
+  **registrarlas solas en MIG** (Registro de créditos), en prueba hasta validarlo con el MIG de verdad.
 
 **Novedades de la 4.3** (detalles en §31)
 
@@ -2349,3 +2357,133 @@ El portal se reconoce por la **huella** de su dirección (no va escrita en el pr
 Pruebas: `tests/test_v43_sitios.py` (dónde va el paso, los clics grabados en la lista, otras páginas que no se tocan,
 al guardar, al importar y al actualizar, «Programar…» con la casilla, y la página de imitación con una localidad y con
 las cinco).
+
+## 32. Novedades de la 4.4: sección «Facturas»
+
+La sección **Facturas** (en el menú, junto a «Correo») identifica facturas dominicanas con Claude y prepara los datos
+para MIG 5.0. Es un módulo aparte (`webbot/facturas/`): si faltan sus piezas, el resto del bot funciona igual y la
+sección lo dice.
+
+* **Cómo se leen las fotos** (ajuste «Leer»):
+  * **En esta PC, sin IA (por defecto)**: gratis, sin cuenta y sin internet. Funciona así:
+    * **OCR** (RapidOCR) para el texto de la foto.
+    * **Código QR de la e-CF** (zxing) cuando se puede leer: da RNC del emisor y del comprador, e-NCF, fecha y total
+      oficiales.
+    * **Reglas de la DGII** para entender el texto:
+      * los RNC con su dígito verificador; si uno es de nuestras empresas, el otro es la otra parte;
+      * el NCF, corrigiendo las confusiones típicas del OCR;
+      * la fecha de emisión (no «válido hasta»);
+      * los montos que **cuadran**: subtotal + ITBIS = total, con ITBIS del 18 % o del 16 %.
+
+    Tarda unos 10–20 s por foto. Si algo no se lee o no cuadra, la factura queda en «REVISAR» y no se registra sola.
+    Si el NCF se leyó una sola vez y no hay QR, también queda en «REVISAR» para compararlo con el papel. Probado con
+    recibos reales: alquiler con QR, café con ITBIS del 16 %, recibo de ferretería con las líneas con ITBIS y recibo de
+    venta de nuestra tienda.
+  * **Con Claude**: lee mejor las fotos difíciles. Necesita una clave de API de pago (ver abajo).
+  * Los **XML de e-CF** se leen directamente, con los datos exactos. Los **PDF escaneados** se convierten a imagen.
+* **Factura emitida por una de nuestras empresas** (por RNC o por nombre): queda como **«VENTA PROPIA»**. No va a la
+  hoja de compras ni a MIG.
+* **Clave de Claude** (solo en el modo «Con Claude»): se escribe en la pantalla y se guarda **cifrada en el Administrador de credenciales de Windows**,
+  como las contraseñas de Accesos, pero con su propio nombre de servicio («BotWeb-Facturas»), así que no aparece en
+  Accesos. Nunca vuelve a la pantalla (solo sus 4 últimos caracteres), ni a un archivo, ni al historial. Botones
+  **Probar** (consulta gratuita) y **Borrar**.
+* **Carpetas**: una o varias, con **📁 Elegir…**. Por ejemplo, la carpeta de un reporte o de una acción de Correo que baja
+  facturas. **Solo se leen**: nunca se mueve, renombra ni borra nada en ellas. Lo que se está descargando (modificado
+  hace menos de 30 s) se deja para la siguiente vez.
+* **Fotos y escaneos**: JPG, PNG, WEBP, **HEIC** (iPhone), **TIFF** (escáner; si trae varias páginas se mandan juntas
+  como un PDF), BMP, PDF y XML de e-CF. Las fotos de celular se **enderezan** solas (etiqueta EXIF) y las enormes se
+  achican a 2400 px por lado antes de mandarlas.
+* **Analizar facturas nuevas**: cada documento **nuevo** va a Claude. Los ya analizados se recuerdan por
+  su huella (`datos/facturas/historial.json`) y no se vuelven a pagar.
+  * Primero Claude decide si es factura o no (cotización, conduce, recibo…) y extrae los datos.
+  * Después se valida sin IA:
+    * el dígito verificador del RNC o de la cédula;
+    * el formato y el tipo del NCF/e-NCF;
+    * que subtotal + ITBIS + otros impuestos sumen el total;
+    * el ITBIS del 18 %;
+    * las facturas de consumo (B02/E32), cuyo ITBIS va al costo;
+    * el NCF vencido;
+    * las **duplicadas** (mismo RNC y NCF).
+* **Resultado**: un Excel en «Facturas analizadas» (dentro de la carpeta de descargas, o la que se elija) con cuatro
+  hojas:
+
+  | Hoja | Contenido |
+  |---|---|
+  | **MIG Creditos** | Los campos de la pantalla *SCP – Créditos*, en su orden, y el estado de cada factura (OK, REVISAR, ERROR o DUPLICADA) |
+  | **Asientos** | El asiento de *SCG – Registro Entradas*: proveedores / ITBIS en compras / gasto |
+  | **Lineas** | El detalle de cada factura |
+  | **No Facturas** | Los documentos que no son factura |
+
+* **Catálogo de suplidores** (`datos/facturas/suplidores.csv`): el código de MIG, el RNC, la cuenta de gasto y el tipo
+  de gasto. Con él salen el *Cod. Suplidor* y la cuenta correcta. Las **cuentas** y las **empresas** (código | nombre |
+  RNC) se escriben en la pantalla.
+* **Registrar en MIG** (en prueba: validar con el MIG de verdad). Llena *Cuentas por pagar → Transacciones → Registro
+  de créditos* como lo hace la contabilidad:
+  1. Abre la pantalla desde el MENU PRINCIPAL si no está abierta.
+  1b. **Comprueba la empresa abierta en MIG** (la que muestra el MENU PRINCIPAL): tiene que ser la empresa de la
+     factura (de las de Ajustes). Si MIG está en otra empresa, en una que no está en Ajustes o en una **de prueba**
+     (el nombre dice PRUEBA o TEST), o no se sabe de qué empresa es la factura, **no se registra** y lo dice: cambia
+     de empresa en MIG y vuelve a pulsar «Registrar en MIG» (las ya registradas no se repiten).
+  2. Busca el suplidor **por RNC** con la lupa y comprueba que MIG cargó el correcto. Si no existe, **no se crea**: la
+     factura queda sin registrar y lo dice.
+  3. Pone el tipo de comprobante según la letra del NCF (E31 electrónica, B01 normal…), el NCF sin los ceros de la
+     izquierda (MIG los pone) y la fecha.
+  4. Pone la **retención en 00**, porque MIG trae sola la del suplidor. Si la factura sí trae retención, no se registra
+     sola.
+  5. Llena los montos y después el **ITBIS que dice la factura**, aunque MIG haya calculado otro.
+  6. **Antes de salvar lee lo que calculó MIG** (subtotal, ITBIS, neto, retención) y, si no cuadra con la factura,
+     cancela y avisa.
+  7. SALVAR, «¿Desea salvar?» → Sí, y «¿imprimir?» según el ajuste.
+
+  Las facturas pagadas **al contado** se registran igual, en esta misma pantalla.
+
+  Cómo se usa:
+  * Casilla «Registrar en MIG al terminar de leer las facturas»: solo las **OK** (las demás quedan para revisarlas), o
+    el botón **«Registrar en MIG ahora»**.
+  * Modo «Solo llenar»: deja **una** factura llenada para revisarla y pulsar SALVAR a mano.
+  * **Nunca dos veces la misma factura** (RNC + NCF, en `datos/facturas/mig_registradas.json`).
+  * Los campos se encuentran por el **rótulo que se ve** (como una persona). Si el MIG de verdad usa otros textos, se
+    cambia el mapa (`webbot/facturas/mig.py`, `MAPA_DEFECTO`).
+  * MIG tiene que estar abierto con el usuario, y mientras registra no se toca el ratón ni el teclado: pulsa algunos
+    botones con el teclado.
+  * **Entrar solo a MIG** (opcional, en «Registrar en MIG»): usuario de MIG, contraseña y programa de MIG. Si MIG está
+    cerrado o en su pantalla de entrada, el bot lo abre, escribe el usuario y la contraseña y, si la entrada pide la
+    empresa, elige la de la factura. La contraseña se guarda **cifrada** en el Administrador de credenciales de Windows
+    (servicio `BotWeb-Facturas`); nunca vuelve a la pantalla, ni a los pasos, ni a un archivo. Si MIG no lo deja
+    entrar, **no lo vuelve a intentar** en esa tanda (para no bloquear el usuario): las demás facturas dicen lo mismo.
+    La pantalla de entrada se reconoce por su título (`ventana_login` del mapa) y por tener un campo de contraseña; los
+    navegadores no cuentan.
+  * Se prueba contra un **simulador de MIG** (`instalador/MIG de prueba/programa/SimuladorMIG.cs`, se compila con el
+    `csc.exe` que trae Windows) que imita sus pantallas y sus reglas. Es el mismo «MIG de prueba» que va en el paquete
+    para probar en otra PC (ver abajo). Las pruebas están en `tests/test_v45_mig.py`.
+* **Dónde se guarda**: todo va en `datos/facturas/`, que se conserva al actualizar. En el código no va ningún dato de
+  empresas ni de suplidores, porque el repositorio es público.
+* **Piezas nuevas en `requirements.txt`**: `anthropic`, `pydantic`, `pillow`, `pillow-heif`, `pywinauto`,
+  `rapidocr-onnxruntime`, `zxing-cpp` y `pypdfium2` (la primera instalación baja unos 100 MB más: el OCR). El instalador las pone solo.
+
+API: `/api/facturas` (GET), `facturas/estado` (GET), `facturas/ajustes` (PUT), `facturas/clave` (PUT, DELETE, POST
+probar), `facturas/mig_clave` (PUT, DELETE), `facturas/analizar`, `facturas/registrar`, `facturas/detener` y
+`facturas/abrir` (POST).
+
+**Paquete para probar en otra PC** (`instalador/crear_paquete.py` lo crea junto al de siempre):
+`paquete/Bot Web Facturas - para enviar.zip`, con «LEEME PRIMERO.txt» y, en orden:
+
+0. **Borrar todo antes de instalar** (`instalador/Borrar todo (Bot Web y las pruebas).cmd`): deja un respaldo en el
+   Escritorio, desinstala Bot Web con sus datos y borra los «MIG de prueba»; hay que escribir BORRAR para seguir.
+1. **Bot Web con Facturas.zip**: el paquete de siempre.
+2. **MIG de prueba** (`instalador/MIG de prueba/`): el simulador (se compila solo la primera vez que se abre; usuario
+   `prueba`, contraseña `prueba123`, empresas inventadas 91 y 92), 18 suplidores y 30 facturas inventadas, y lo que
+   debe salir con cada una en «LEEME - cómo hacer la prueba.txt».
+3. **Inspeccionar MIG** (`instalador/Inspeccionar MIG.cmd`): en la PC con el MIG de verdad, solo mira (no escribe ni
+   pulsa nada, nunca lee contraseñas) y guarda en el Escritorio las ventanas y controles de cada pantalla, para ajustar
+   el mapa de `mig.py` al MIG de verdad.
+
+Pruebas: `tests/test_v44_facturas.py` y `tests/test_v44_lector_local.py` (el lector sin IA, con
+textos que imitan recibos reales y una foto leída de verdad con el OCR):
+
+* las reglas de la DGII y el asiento;
+* la clave: que nunca sale por la API ni a ningún archivo, y que no se mezcla con Accesos;
+* analizar con Claude simulado: la carpeta de entrada queda idéntica byte a byte, no repite lo ya analizado y marca las
+  duplicadas;
+* que si faltan las piezas no se rompe nada;
+* la página en el navegador.

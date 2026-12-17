@@ -2,7 +2,7 @@
 
 import os
 
-VERSION = "4.3"
+VERSION = "4.4"
 
 # Carpeta del proyecto (la que contiene bot.py y la carpeta webbot).
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

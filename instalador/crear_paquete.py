@@ -13,6 +13,14 @@ v4.1: si hay una conexión con InvScan (`invscan_conexion.json` junto a bot.py o
 paquete la lleva en `programa/` (NO está en git: lleva el token).  Así la otra PC queda mandando sola a InvScan.  Ponerla
 en `instalador/` sirve para que ESTA computadora no empiece a mandar (Bot Web solo lee la de junto a bot.py).
 
+v4.4: además crea «paquete/Bot Web Facturas - para enviar.zip», el paquete completo para probar Facturas en otra PC:
+
+    LEEME PRIMERO.txt
+    0 - Borrar todo antes de instalar/        ← «Borrar todo (Bot Web y las pruebas).cmd» + el desinstalador
+    1 - Bot Web con Facturas.zip              ← el mismo .zip de arriba
+    2 - MIG de prueba (para probar sin MIG).zip   ← simulador de MIG (se compila solo la primera vez) y 30 facturas inventadas
+    3 - Inspeccionar MIG (en la PC que tiene MIG)/
+
 Uso: doble clic en «Crear paquete para compartir.cmd» (o `python instalador/crear_paquete.py`).
 """
 
@@ -28,6 +36,15 @@ SALIDA = os.path.join(RAIZ, "paquete", "Bot Web para compartir.zip")
 SUELTOS = ("Instalar Bot Web.cmd", "Desinstalar Bot Web.cmd", "LEEME.txt")
 NO_LLEVAR = ("tests/", "datos/", "perfiles/", "registros/", "descargas/", "paquete/")
 CONEXION_INVSCAN = "invscan_conexion.json"          # v4.1 (no está en git: lleva el token)
+SALIDA_ENVIAR = os.path.join(RAIZ, "paquete", "Bot Web Facturas - para enviar.zip")     # v4.4
+KIT_MIG = "instalador/MIG de prueba/"
+ENVIAR = (                                          # v4.4: (dentro del .zip, de git)
+    ("LEEME PRIMERO.txt", "instalador/LEEME PRIMERO (paquete con Facturas).txt"),
+    ("0 - Borrar todo antes de instalar/Borrar todo (Bot Web y las pruebas).cmd", "instalador/Borrar todo (Bot Web y las pruebas).cmd"),
+    ("0 - Borrar todo antes de instalar/Desinstalar Bot Web.cmd", "instalador/Desinstalar Bot Web.cmd"),
+    ("3 - Inspeccionar MIG (en la PC que tiene MIG)/Inspeccionar MIG.cmd", "instalador/Inspeccionar MIG.cmd"),
+    ("3 - Inspeccionar MIG (en la PC que tiene MIG)/LEEME - Inspeccionar MIG.txt", "instalador/LEEME - Inspeccionar MIG.txt"),
+)
 
 
 def conexion_invscan():
@@ -47,8 +64,9 @@ def conexion_invscan():
     return None, None
 
 
-def archivos_de_git():
-    """{ruta: bytes} de lo guardado en git (HEAD), sin pruebas ni datos."""
+def archivos_de_git(todo=False):
+    """{ruta: bytes} de lo guardado en git (HEAD), sin pruebas ni datos (`todo`: también el kit «MIG de prueba», que
+    no va dentro del programa)."""
     zip_git = subprocess.run(["git", "archive", "--format=zip", "HEAD"], cwd=RAIZ, capture_output=True, check=True).stdout
     res = {}
     with zipfile.ZipFile(io.BytesIO(zip_git)) as z:
@@ -57,8 +75,36 @@ def archivos_de_git():
                 continue
             if info.filename.startswith("flujos/") and info.filename.endswith(".json"):
                 continue
+            if info.filename.startswith(KIT_MIG) and not todo:
+                continue
             res[info.filename] = z.read(info)
     return res
+
+
+def _zip_en_memoria(archivos):
+    """{ruta dentro del .zip: bytes} → bytes de un .zip."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for ruta, datos in sorted(archivos.items()):
+            z.writestr(ruta, datos)
+    return buf.getvalue()
+
+
+def crear_para_enviar(zip_programa, git=None):
+    """v4.4: «Bot Web Facturas - para enviar.zip» (ver arriba).  `zip_programa`: los bytes de «Bot Web para compartir.zip»."""
+    git = git if git is not None else archivos_de_git(todo=True)
+    kit = {"MIG de prueba/" + r[len(KIT_MIG):]: d for r, d in git.items() if r.startswith(KIT_MIG)}
+    if not kit:
+        sys.exit("Falta «%s» en git: guarda los cambios (commit) y vuelve a crear el paquete." % KIT_MIG)
+    contenido = {"1 - Bot Web con Facturas.zip": zip_programa, "2 - MIG de prueba (para probar sin MIG).zip": _zip_en_memoria(kit)}
+    for dentro, de in ENVIAR:
+        if de not in git:
+            sys.exit("Falta «%s» en git: guarda los cambios (commit) y vuelve a crear el paquete." % de)
+        contenido[dentro] = git[de]
+    with zipfile.ZipFile(SALIDA_ENVIAR, "w", zipfile.ZIP_STORED) as z:     # dentro ya van .zip: no se recomprime
+        for ruta, datos in sorted(contenido.items()):
+            z.writestr(ruta, datos)
+    return SALIDA_ENVIAR
 
 
 def version_de_git():
@@ -78,7 +124,8 @@ def crear():
     sucio = subprocess.run(["git", "status", "--porcelain"], cwd=RAIZ, capture_output=True, text=True).stdout.strip()
     if sucio:
         print("Aviso: hay cambios sin guardar en git; el paquete lleva lo último GUARDADO (git), no esos cambios.")
-    archivos = archivos_de_git()
+    git = archivos_de_git(todo=True)
+    archivos = {r: d for r, d in git.items() if not r.startswith(KIT_MIG)}
     version = version_de_git()
     if version is not None:
         archivos["actualizacion.json"] = version
@@ -102,6 +149,10 @@ def crear():
     else:
         print("No lleva conexión con InvScan (no hay %s): la otra PC no mandará nada a InvScan." % CONEXION_INVSCAN)
     print("Compártelo; en la otra PC: descomprimir y doble clic en «Instalar Bot Web.cmd».")
+    with open(SALIDA, "rb") as f:
+        enviar = crear_para_enviar(f.read(), git)
+    print("Paquete completo para probar Facturas: %s (%.1f MB: borrar todo, el programa, el MIG de prueba y la "
+          "inspección de MIG; empezar por «LEEME PRIMERO.txt»)." % (enviar, os.path.getsize(enviar) / 1024 / 1024))
     return SALIDA
 
 

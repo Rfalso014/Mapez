@@ -1686,6 +1686,14 @@ class Aplicacion:
             raise ErrorApi(str(e))
         return {"ruta": ruta, "cancelado": ruta is None}
 
+    # ------------------------------------------------------------ v4.4: Facturas (módulo aparte: webbot/facturas)
+    def _api_facturas(self, metodo, partes, datos, q):
+        from .facturas import api as facturas_api
+        try:
+            return facturas_api.atender(self, metodo, partes, datos, q)
+        except facturas_api.ErrorFacturasApi as e:
+            raise ErrorApi(str(e), e.codigo)
+
     # ------------------------------------------------------------ ejecutar
     def _api_ejecutar(self, metodo, partes, datos, q):
         ver = datos.get("ver")
