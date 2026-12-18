@@ -144,6 +144,75 @@ def _es_contrasena(c):
         return False
 
 
+def _hijos_win32(hwnd):
+    """Las ventanitas (campos, botones…) dentro de una ventana, como las ve Windows (aunque UIA no las enseñe)."""
+    res = []
+    try:
+        import win32gui
+        win32gui.EnumChildWindows(hwnd, lambda h, _x: res.append(h) or True, None)
+    except Exception:  # noqa: BLE001
+        pass
+    return res
+
+
+def _clase(h):
+    try:
+        import win32gui
+        return win32gui.GetClassName(h)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _es_campo_win32(h):
+    """Un campo de texto de cualquier programa: Edit, WindowsForms10.EDIT, ThunderRT6TextBox (VB6), TEdit (Delphi)…"""
+    c = _clase(h).upper()
+    return ("EDIT" in c or "TEXTBOX" in c) and "RICH" not in c
+
+
+def _clave_win32(h):
+    """Campo con la contraseña tapada (estilo ES_PASSWORD, que Windows deja leer aunque el programa sea de administrador)."""
+    try:
+        import win32gui
+        return bool(win32gui.GetWindowLong(h, -16) & 0x20)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def proceso_elevado(pid):
+    """True si ese programa corre «como administrador» y Bot Web no: Windows no deja leer ni manejar sus ventanas."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        if ctypes.windll.shell32.IsUserAnAdmin():
+            return False                                        # Bot Web también es administrador: sí puede
+        k, a = ctypes.windll.kernel32, ctypes.windll.advapi32
+        k.OpenProcess.restype = wintypes.HANDLE
+        h = k.OpenProcess(0x1000, False, int(pid))              # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            tok = wintypes.HANDLE()
+            if not a.OpenProcessToken(h, 0x0008, ctypes.byref(tok)):   # TOKEN_QUERY
+                return ctypes.GetLastError() == 5                     # acceso denegado: es de administrador
+            try:
+                elev, n = wintypes.DWORD(), wintypes.DWORD()
+                if a.GetTokenInformation(tok, 20, ctypes.byref(elev), 4, ctypes.byref(n)):   # TokenElevation
+                    return bool(elev.value)
+            finally:
+                k.CloseHandle(tok)
+        finally:
+            k.CloseHandle(h)
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+MENSAJE_ELEVADO = ("MIG se abre «como administrador» y Bot Web no: Windows no deja que Bot Web lea ni escriba en sus "
+                   "ventanas. En el acceso directo de MIG: clic derecho → Propiedades → Compatibilidad (y «Opciones "
+                   "avanzadas» en Acceso directo) → quitar «Ejecutar como administrador». Si MIG lo necesita, abre Bot Web "
+                   "también como administrador")
+
+
 def _teclas(texto):
     """Texto para pywinauto.keyboard.send_keys tal cual (sin que + ^ % ~ ( ) { } [ ] sean teclas especiales)."""
     return "".join("{%s}" % ch if ch in "+^%~(){}[]" else ch for ch in texto)
@@ -207,6 +276,22 @@ def buscar_acceso_mig(carpetas=None, mapa=None):
     return None
 
 
+# Los pasos de registrar una factura, siempre con el mismo número: si algo falla, el motivo dice en cuál («Paso 3 de 11»).
+ETAPAS = (
+    "Ver si MIG está abierto",
+    "Abrir MIG y esperar su pantalla de entrada",
+    "Entrar con usuario y contraseña",
+    "Elegir la compañía y cerrar los avisos",
+    "Abrir Registro de créditos",
+    "Comprobar la empresa abierta en MIG",
+    "Buscar el suplidor por su RNC",
+    "Llenar número, tipo de comprobante, NCF y fecha",
+    "Llenar montos e ITBIS",
+    "Comprobar que lo que calcula MIG cuadra",
+    "Salvar",
+)
+
+
 @dataclass
 class Resultado:
     archivo: str
@@ -214,6 +299,15 @@ class Resultado:
     motivo: str = ""
     mig: Dict[str, object] = field(default_factory=dict)       # lo que MIG calculó (subtotal, itbis, neto…)
     pasos: List[str] = field(default_factory=list)
+    paso: int = 0                  # el último paso al que se llegó (1…len(ETAPAS)); 0 = no se tocó MIG
+
+    def etapa(self, n):
+        """Empieza el paso `n` (queda en `pasos` como «Paso n de N: …»)."""
+        self.paso = n
+        self.pasos.append("Paso %d de %d: %s" % (n, len(ETAPAS), ETAPAS[n - 1]))
+
+    def con_paso(self, texto):
+        return "Paso %d de %d (%s): %s" % (self.paso, len(ETAPAS), ETAPAS[self.paso - 1], texto) if self.paso else texto
 
 
 class ErrorMIG(Exception):
@@ -294,6 +388,8 @@ class RegistradorMIG:
         self.programa = ""
         self.escritorios = None                                    # dónde buscar el acceso directo (None = el Escritorio)
         self._login_fallido = None
+        self._paso_fallido = 0
+        self._entrada_vista = ""          # lo que se vio de una ventana de entrada que no se pudo usar (para el aviso)
         self._ventana = None
         self._cache = None
 
@@ -521,11 +617,15 @@ class RegistradorMIG:
             return r
         try:
             self.entrar(r)
+            r.etapa(5)
             self.abrir_creditos()
+            r.etapa(6)
             self._exigir_empresa(r)
             self._ventana.set_focus()
+            r.etapa(7)
             self._elegir_suplidor(v["rnc"], r)
             self._exigir_cuenta(r)
+            r.etapa(8)
             self._escribir("numero", v["numero"])
             self._elegir_en_lista("tipo_comprobante", v["tipo_comprobante"])
             r.pasos.append("Tipo de comprobante: %s (%s)" % (v["tipo_comprobante"], v["ncf_completo"][:3]))
@@ -533,6 +633,7 @@ class RegistradorMIG:
             self._escribir("fecha", v["fecha"])
             self._escribir("cod_retencion", self.mapa["sin_retencion"])
             r.pasos.append("Retención puesta en %s (MIG traía la del suplidor)" % self.mapa["sin_retencion"])
+            r.etapa(9)
             if v["pct_itbis"] is not None and abs(float(v["pct_itbis"]) - (_num(self._leer("pct_itbis")) or 0)) > 0.001:
                 self._escribir("pct_itbis", _f2(v["pct_itbis"]))
             for k in ("bienes", "servicios", "descuento", "isc", "propina", "otros"):
@@ -545,11 +646,13 @@ class RegistradorMIG:
             self._marcar_costo(v["itbis_costo"])
             self._escribir("concepto", v["concepto"])
             self._salir_de("numero")
+            r.etapa(10)
             self._atender_dialogos(r, espera=0.6)
             self._comprobar(v, r)
             if not self.salvar:
                 r.estado, r.motivo = "llenada", "Lista para revisar: falta pulsar SALVAR"
                 return r
+            r.etapa(11)
             self._activar(self._boton(self._ventana, self.mapa["boton_salvar"]))
             error = self._atender_dialogos(r)
             if error:
@@ -559,9 +662,9 @@ class RegistradorMIG:
             r.estado, r.motivo = "registrada", "Registrada en MIG"
             return r
         except ErrorMIG as e:
-            r.estado, r.motivo = "error", str(e)
+            r.estado, r.motivo = "error", r.con_paso(str(e))
         except Exception as e:  # noqa: BLE001  (pywinauto: ventana cerrada, control que no responde…)
-            r.estado, r.motivo = "error", "%s: %s" % (type(e).__name__, e)
+            r.estado, r.motivo = "error", r.con_paso("%s: %s" % (type(e).__name__, e))
         if self._ventana is not None:
             self._atender_dialogos(r, espera=1)
             self._cancelar(r)
@@ -589,14 +692,53 @@ class RegistradorMIG:
                     except Exception:  # noqa: BLE001
                         continue
                     rx = self.mapa["ventana_login"]
-                    if (re.fullmatch(rx, t, re.I) or re.fullmatch(rx, _norm(t), re.I)) and \
-                            any(_es_contrasena(c) for c in w.descendants(control_type="Edit")):
+                    if (re.fullmatch(rx, t, re.I) or re.fullmatch(rx, _norm(t), re.I)) and self._es_entrada(w):
                         return w
             if time.time() >= fin:
                 return None
             time.sleep(0.3)
 
+    def _es_entrada(self, w):
+        """¿Esta ventana (con título de entrada) pide usuario y contraseña?  Se mira de varias formas porque cada
+        programa lo hace distinto: un campo marcado como contraseña (UIA o su estilo de Windows), el rótulo
+        «Contraseña» con su campo, o dos campos y el botón «Entrar».  Si no, se anota lo que se vio (para el aviso)."""
+        try:
+            edits = w.descendants(control_type="Edit")
+        except Exception:  # noqa: BLE001
+            edits = []
+        if any(_es_contrasena(c) for c in edits):
+            return True
+        try:
+            hw = w.handle
+        except Exception:  # noqa: BLE001
+            hw = None
+        campos = [h for h in _hijos_win32(hw) if _es_campo_win32(h)] if hw else []
+        try:
+            pid = w.process_id()
+        except Exception:  # noqa: BLE001
+            pid = None
+        if campos and not edits and pid and proceso_elevado(pid):
+            self._entrada_vista = MENSAJE_ELEVADO
+            return False
+        if edits and self._campo_por_rotulos(w, self.mapa["login_clave"], tipos=("Edit",)) is not None:
+            return True
+        entrar = [_norm(x) for x in _lista(self.mapa["login_entrar"])]
+        try:
+            hay_entrar = any(_norm(b.window_text()).replace("&", "") in entrar for b in w.descendants(control_type="Button"))
+        except Exception:  # noqa: BLE001
+            hay_entrar = False
+        if len(edits) >= 2 and hay_entrar:
+            return True
+        if any(_clave_win32(h) for h in campos):
+            return True
+        self._entrada_vista = ("Se vio la ventana «%s» de MIG, pero Windows no deja ver sus campos (%d campos, %d por "
+                               "dentro): no se puede escribir el usuario" % (w.window_text(), len(edits), len(campos)))
+        if pid and proceso_elevado(pid):
+            self._entrada_vista = MENSAJE_ELEVADO
+        return False
+
     def _abrir_programa(self, ruta, r):
+        r.etapa(2)
         ruta = os.path.expandvars(str(ruta or "").strip().strip('"'))
         if not ruta:
             ruta = buscar_acceso_mig(self.escritorios, self.mapa)
@@ -767,8 +909,13 @@ class RegistradorMIG:
             login.set_focus()
             c_usuario = self._campo_por_rotulos(login, self.mapa["login_usuario"], tipos=("Edit", "ComboBox"))
             c_clave = self._campo_por_rotulos(login, self.mapa["login_clave"], tipos=("Edit",))
+            edits = sorted(login.descendants(control_type="Edit"), key=lambda c: (c.rectangle().top, c.rectangle().left))
             if c_clave is None or not _es_contrasena(c_clave):
-                c_clave = next((c for c in login.descendants(control_type="Edit") if _es_contrasena(c)), None)
+                c_clave = next((c for c in edits if _es_contrasena(c)), None) or c_clave
+            if c_usuario is None and c_clave is None and len(edits) == 2:
+                c_usuario, c_clave = edits                          # sin rótulos que se lean: arriba usuario, abajo clave
+            elif c_usuario is None and c_clave is not None:
+                c_usuario = next((c for c in edits if c.rectangle().top < c_clave.rectangle().top), None)
             if c_usuario is None or c_clave is None:
                 raise ErrorMIG("No encuentro los campos de usuario y contraseña en la entrada de MIG")
             c_usuario.set_focus()
@@ -821,6 +968,7 @@ class RegistradorMIG:
 
     def _terminar_entrada(self, r):
         """Lo que pide MIG después del usuario: la compañía (COMPAÑIAS) y avisos que hay que cerrar, hasta el MENU PRINCIPAL."""
+        r.etapa(4)
         fin = time.time() + float(self.mapa.get("espera_programa") or 90)
         eligio, intentos = None, 0
         while time.time() < fin:
@@ -852,14 +1000,30 @@ class RegistradorMIG:
     def entrar(self, r):
         """Deja MIG listo en el MENU PRINCIPAL: lo abre si está cerrado (el «Programa de MIG» o su acceso directo del
         Escritorio), entra con el usuario guardado (o espera a que la persona entre), elige la compañía de la factura y
-        cierra los avisos de inicio.  Si MIG rechaza la entrada, no se vuelve a intentar en esta tanda."""
+        cierra los avisos de inicio.  Si MIG rechaza la entrada, no se vuelve a intentar en esta tanda (y las demás
+        facturas dicen el mismo paso en el que falló)."""
         if self._login_fallido:
+            r.etapa(self._paso_fallido or 1)
             raise ErrorMIG(self._login_fallido)
+        try:
+            self._entrar(r)
+        except ErrorMIG:
+            if self._login_fallido:
+                self._paso_fallido = r.paso
+            raise
+
+    def _entrar(self, r):
+        r.etapa(1)
         self._cerrar_avisos(r)
         if self._hay_sesion():
             return
         if self._ventana_companias() is None:
+            self._entrada_vista = ""
             login = self._ventana_login()
+            if login is None and self._entrada_vista:              # su entrada está abierta pero no se puede usar:
+                r.etapa(3)
+                self._login_fallido = self._entrada_vista           # no se abre otro MIG
+                raise ErrorMIG(self._login_fallido)
             if login is None:
                 try:
                     self._abrir_programa((self.acceso or {}).get("programa") or self.programa, r)
@@ -870,11 +1034,13 @@ class RegistradorMIG:
                         login = self._ventana_login(espera=1.0)
                     else:
                         if login is None:
-                            raise ErrorMIG("Se abrió MIG pero no apareció su pantalla de entrada (con usuario y contraseña)")
+                            raise ErrorMIG(self._entrada_vista or
+                                           "Se abrió MIG pero no apareció su pantalla de entrada (con usuario y contraseña)")
                 except ErrorMIG as e:
                     self._login_fallido = str(e)                    # las demás facturas: lo mismo, sin volver a abrirlo
                     raise
             if login is not None:
+                r.etapa(3)
                 if self.acceso:
                     self._llenar_entrada(login, r)
                 else:
@@ -962,11 +1128,29 @@ class RegistradorMIG:
         time.sleep(self.pausa * 2)
         # Al elegir, la búsqueda se cierra; a veces tarda un poco (más después de otra factura): se espera hasta 2 s
         # antes de decidir que no había ninguno con ese RNC.
-        fin = time.time() + 2.0
-        sigue = self._buscar_ventana(self.mapa["ventana_consulta"], espera=0)
-        while sigue is not None and time.time() < fin:
-            time.sleep(0.25)
-            sigue = self._buscar_ventana(self.mapa["ventana_consulta"], espera=0)
+        sigue = self._esperar_cierre_consulta()
+        intento = 0
+        while sigue is not None and intento < 2:
+            # ¿Sigue abierta porque no hay ninguno, o porque ELEGIR no llegó (la ventana no tenía el foco)?  Si en la
+            # lista se ve ese RNC, se elige su fila y se vuelve a pulsar (la última vez, con un clic de verdad).
+            for d in self._dialogos():
+                self._pulsar(d, ["Aceptar", "OK"])
+            celda = self._celda_con(sigue, rnc)
+            if celda is None:
+                break
+            intento += 1
+            r.pasos.append("La búsqueda sigue abierta con el RNC %s en la lista: se vuelve a pulsar ELEGIR (%d)" % (rnc, intento))
+            try:
+                celda.click_input()
+            except Exception:  # noqa: BLE001
+                pass
+            b = self._boton(sigue, self.mapa["consulta_elegir"])
+            if intento < 2:
+                self._activar(b)
+            else:
+                b.click_input()
+            time.sleep(self.pausa * 2)
+            sigue = self._esperar_cierre_consulta()
         if sigue is not None:                                       # no había ninguno con ese RNC
             for d in self._dialogos():
                 self._pulsar(d, ["Aceptar", "OK"])
@@ -978,6 +1162,33 @@ class RegistradorMIG:
         if cargado != rnc:
             raise ErrorMIG("MIG cargó otro suplidor (RNC %s, la factura dice %s)" % (cargado or "vacío", rnc))
         r.pasos.append("Suplidor %s elegido por RNC %s" % (self._leer("cod_suplidor"), rnc))
+
+    def _esperar_cierre_consulta(self, segundos=2.0):
+        """Al elegir, la búsqueda se cierra (a veces tarda un poco, más después de otra factura).  Devuelve la ventana si
+        sigue abierta."""
+        fin = time.time() + segundos
+        sigue = self._buscar_ventana(self.mapa["ventana_consulta"], espera=0)
+        while sigue is not None and time.time() < fin:
+            time.sleep(0.25)
+            sigue = self._buscar_ventana(self.mapa["ventana_consulta"], espera=0)
+        return sigue
+
+    @staticmethod
+    def _celda_con(w, digitos):
+        """Una celda de la lista de la búsqueda cuyo texto (sin guiones) es esos dígitos; None si no se ve ninguna."""
+        try:
+            celdas = w.descendants(control_type="DataItem")
+        except Exception:  # noqa: BLE001
+            return None
+        for c in celdas:
+            textos = [c.element_info.name or ""]
+            try:
+                textos.append(c.iface_value.CurrentValue or "")
+            except Exception:  # noqa: BLE001
+                pass
+            if any(re.sub(r"\D", "", t) == digitos for t in textos):
+                return c
+        return None
 
     def _exigir_cuenta(self, r):
         """El suplidor tiene que traer su cuenta contable de gasto.  Si no la tiene, la contadora la pone a mano al

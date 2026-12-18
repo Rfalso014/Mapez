@@ -150,7 +150,11 @@ class RegistradorFalso:
 
     def registrar(self, archivo, doc, val):
         self.pedidas.append((archivo, self.empresa))
-        return mig.Resultado(archivo, self.estado, "simulado")
+        r = mig.Resultado(archivo, self.estado)
+        for n in range(1, 8 if self.estado == "error" else len(mig.ETAPAS) + 1):
+            r.etapa(n)
+        r.motivo = r.con_paso("El suplidor no existe en MIG") if self.estado == "error" else "simulado"
+        return r
 
 
 class TestCorrida(unittest.TestCase):
@@ -239,6 +243,17 @@ class TestCorrida(unittest.TestCase):
         reg2 = RegistradorFalso()
         motor.registrar_en_mig(self.cd, registrador=reg2)
         self.assertEqual(reg2.pedidas, [], "ya registrada: no se repite")
+
+    def test_si_falla_dice_en_que_paso(self):
+        self.procesar()
+        corrida = motor.Corrida()
+        motor.registrar_en_mig(self.cd, registrador=RegistradorFalso("error"), corrida=corrida)
+        m = next(f for f in motor.leer_ultimo(self.cd)["filas"] if f["archivo"] == "a_buena.jpg")["mig"]
+        self.assertEqual(m["paso"], 7)
+        self.assertEqual(m["motivo"], "Paso 7 de 11 (Buscar el suplidor por su RNC): El suplidor no existe en MIG")
+        self.assertEqual(m["pasos"][0], "Paso 1 de 11: Ver si MIG está abierto")
+        self.assertIn("      Paso 7 de 11: Buscar el suplidor por su RNC", corrida.lineas, "los pasos van al registro")
+        self.assertFalse(os.path.exists(os.path.join(self.cd, "mig_registradas.json")))
 
     def test_solo_llenar_para_en_la_primera(self):
         self.DOCS = dict(self.DOCS, **{"b_repetida.jpg": doc_ejemplo(ncf="B0100000200")})
@@ -434,11 +449,26 @@ class TestPantalla(BaseFacturasApi):
         errores = []
         pg.on("pageerror", lambda e: errores.append(str(e)))
         self.api("PUT", "facturas/clave", {"clave": CLAVE_FALSA})
+        r = mig.Resultado("a_buena.jpg", "error")                   # una que MIG no dejó registrar
+        for n in range(1, 8):
+            r.etapa(n)
+        r.motivo = r.con_paso("El suplidor no existe en MIG")
+        cd = facturas_api.carpeta_datos(self.app)
+        os.makedirs(cd, exist_ok=True)
+        with open(os.path.join(cd, "ultimo.json"), "w", encoding="utf-8") as f:
+            json.dump({"cuando": "2026-12-18T10:00:00", "mensaje": "1 factura", "filas": [
+                {"archivo": "a_buena.jpg", "estado": "OK", "mig": {"estado": r.estado, "motivo": r.motivo,
+                                                                   "pasos": r.pasos, "paso": r.paso}}]}, f)
         pg.goto(self.srv.url_con_token("facturas"), wait_until="load")
         pg.wait_for_selector("text=Carpetas y ajustes", timeout=20000)
         texto = pg.inner_text("#contenido")
         for t in ("Cómo se leen las fotos", "Analizar", "Registrar en MIG", "Empezar sola a una hora", "Guardar horario"):
             self.assertIn(t, texto)
+        self.assertIn("MIG: Paso 7 de 11 (Buscar el suplidor por su RNC)", texto)
+        pg.click("text=Ver los pasos (falló en el paso 7)")
+        pasos = pg.inner_text("[data-mig-pasos]")
+        self.assertIn("✓ Paso 6 de 11: Comprobar la empresa abierta en MIG", pasos)
+        self.assertIn("✗ Paso 7 de 11: Buscar el suplidor por su RNC", pasos)
         self.assertNotIn(CLAVE_FALSA, pg.content())
         self.assertEqual(pg.locator('nav a[data-ruta="facturas"]').count(), 1)
         self.assertEqual(errores, [])

@@ -5950,6 +5950,20 @@
     // --- 4. último resultado
     const cajaUltimo = h('div');
     const CHIP_MIG = { registrada: ['en MIG', 'ok'], llenada: ['llenada en MIG', 'aviso'], omitida: ['no va a MIG', ''], error: ['MIG: no se registró', 'error'] };
+    // Lo que hizo el bot en MIG con esa factura, paso a paso («Paso 3 de 11: …»); si falló, el último paso va marcado
+    const pasosMig = (m) => {
+      if (!m || !(m.pasos || []).length) return null;
+      const ultimo = m.pasos.reduce((u, p, i) => (/^Paso \d+ de \d+:/.test(p) ? i : u), -1);
+      const items = m.pasos.map((p, i) => {
+        const etapa = /^Paso \d+ de \d+:/.test(p);
+        const fallo = m.estado === 'error' && i === ultimo;
+        return h('li', { style: 'border:0;padding:.1em 0;' + (etapa ? 'font-weight:600' + (fallo ? ';color:var(--error, #b42318)' : '') : 'margin-left:1.4em;font-weight:400') },
+          (fallo ? '✗ ' : etapa ? '✓ ' : '') + p);
+      });
+      return h('details', { 'data-mig-pasos': '1' },
+        h('summary', { class: 'sub' }, m.estado === 'error' && m.paso ? 'Ver los pasos (falló en el paso ' + m.paso + ')' : 'Ver los pasos'),
+        h('ul', { class: 'sub', style: 'margin:.3em 0 0 0;padding-left:1.2em;list-style:none' }, items));
+    };
     const pintarUltimo = () => {
       const u = d.ultimo;
       if (!u) { cajaUltimo.replaceChildren(); return; }
@@ -5959,7 +5973,8 @@
             f.mig && CHIP_MIG[f.mig.estado] ? [' ', chip(CHIP_MIG[f.mig.estado][0], CHIP_MIG[f.mig.estado][1])] : null),
           h('div', { class: 'sub mono' }, [f.suplidor, f.ncf, f.fecha, f.total !== null && f.total !== undefined ? dinero(f.total, f.moneda) : '', f.empresa].filter(Boolean).join(' · ')),
           f.detalle ? h('div', { class: 'sub' }, f.detalle) : null,
-          f.mig && f.mig.estado !== 'registrada' && f.mig.motivo ? h('div', { class: 'sub', 'data-mig-motivo': '1' }, 'MIG: ' + f.mig.motivo) : null),
+          f.mig && f.mig.estado !== 'registrada' && f.mig.motivo ? h('div', { class: 'sub', 'data-mig-motivo': '1' }, 'MIG: ' + f.mig.motivo) : null,
+          pasosMig(f.mig)),
         boton('Ver', async () => { try { await api('POST', 'facturas/abrir', { que: 'documento', ruta: f.ruta }); } catch (e) { errorToast(e); } }, 'chico')));
       cajaUltimo.replaceChildren(panel('Último análisis (' + cuandoCorto(u.cuando) + ')',
         h('p', null, u.mensaje || ''),

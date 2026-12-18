@@ -2,6 +2,7 @@
 // sin MIG y en las pruebas automáticas (tests/test_v45_mig.py).  TODO es inventado: empresas, suplidores y cuentas.
 //
 //   INGRESO AL SISTEMA  (usuario y contraseña; y la empresa, si no se pide en COMPAÑIAS)
+//                       con SIM_MIG_LOGIN_COMO_MIG=1 se llama «Login», con botón «Entrar», como el MIG de verdad
 //   COMPAÑIAS           (con SIM_MIG_COMPANIAS: tabla Compañia / Nombre y botón ELEGIR, como el MIG de verdad)
 //   Comprobantes Fiscales (con SIM_MIG_AVISO_NCF=1: aviso de números agotados que solo se cierra con la X)
 //   MENU PRINCIPAL      (la empresa abierta arriba; botón «Cuentas por pagar»)
@@ -19,6 +20,7 @@
 //   SIM_MIG_LOGIN_LOG   anota cada intento de entrada (usuario, empresa, si entró; NUNCA la contraseña)
 //   SIM_MIG_COMPANIAS   compañías que se piden DESPUÉS de entrar (a|b)  SIM_MIG_COMPANIAS_OPACA=1  tabla que Windows
 //                       no deja leer (dibujada a mano: solo teclado y ratón)    SIM_MIG_AVISO_NCF=1  el aviso al abrir
+//   SIM_MIG_LOGIN_COMO_MIG=1  la entrada como la de MIG: «Login», contraseña con «*» y botón «Entrar»
 
 using System;
 using System.Collections.Generic;
@@ -90,6 +92,7 @@ public static class Datos {
     public static string[] Companias { get { string c = Env("SIM_MIG_COMPANIAS", ""); return c == "" ? new string[0] : c.Split('|'); } }
     public static bool CompaniasOpaca { get { return Env("SIM_MIG_COMPANIAS_OPACA", "") == "1"; } }
     public static bool AvisoNcf { get { return Env("SIM_MIG_AVISO_NCF", "") == "1"; } }
+    public static bool LoginComoMig { get { return Env("SIM_MIG_LOGIN_COMO_MIG", "") == "1"; } }
     public static void Anotar(string linea) {
         if (LogEntrada != "") File.AppendAllText(LogEntrada, linea + Environment.NewLine, Encoding.UTF8);
     }
@@ -134,7 +137,13 @@ public class FrmIngreso : Form {
         Ui.Rotulo(this, "Usuario", 20, 24, 90);
         txtUsuario = new TextBox { Name = "txtUsuario", Left = 120, Top = 20, Width = 220, AccessibleName = "Usuario" };
         Ui.Rotulo(this, "Contraseña", 20, 58, 90);
-        txtClave = new TextBox { Name = "txtClave", Left = 120, Top = 54, Width = 220, UseSystemPasswordChar = true, AccessibleName = "Contraseña" };
+        txtClave = new TextBox { Name = "txtClave", Left = 120, Top = 54, Width = 220, AccessibleName = "Contraseña" };
+        if (Datos.LoginComoMig) {                                  // como MIG: «Login», «*» y sin nombres accesibles
+            Name = "frmLogin"; Text = "Login";
+            txtClave.PasswordChar = '*'; txtUsuario.AccessibleName = null; txtClave.AccessibleName = null;
+        } else {
+            txtClave.UseSystemPasswordChar = true;
+        }
         Controls.Add(txtUsuario); Controls.Add(txtClave);
         if (Datos.Companias.Length == 0) {                         // (con COMPAÑIAS la empresa se elige después de entrar)
             Ui.Rotulo(this, "Empresa", 20, 92, 90);
@@ -143,7 +152,7 @@ public class FrmIngreso : Form {
             if (cboEmpresa.Items.Count > 0) cboEmpresa.SelectedIndex = 0;
             Controls.Add(cboEmpresa);
         }
-        var aceptar = Ui.Boton(this, "Aceptar", 120, 135, 100, Aceptar); aceptar.Name = "btnAceptar";
+        var aceptar = Ui.Boton(this, Datos.LoginComoMig ? "&Entrar" : "Aceptar", 120, 135, 100, Aceptar); aceptar.Name = "btnAceptar";
         var salir = Ui.Boton(this, "Salir", 240, 135, 100, delegate { Close(); }); salir.Name = "btnSalir";
         AcceptButton = aceptar;
     }

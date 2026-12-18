@@ -27,4 +27,5 @@ set "SIM_MIG_CLAVE=prueba123"
 rem Como el MIG de verdad: despues del usuario pide la compania (COMPANIAS + ELEGIR) y sale el aviso de comprobantes
 set "SIM_MIG_COMPANIAS=91   EMPRESA DEMO SRL|92   SERVICIOS DEMO DEL CARIBE SA"
 set "SIM_MIG_AVISO_NCF=1"
+set "SIM_MIG_LOGIN_COMO_MIG=1"
 start "" "%~dp0programa\SimuladorMIG.exe"

@@ -732,10 +732,14 @@ def registrar_en_mig(carpeta_datos, corrida=None, registrador=None):
         reg.imprimir = imprimir_para(ajustes, x.get("empresa"))
         reg.empresa, reg.empresas = x.get("empresa") or None, ajustes.get("empresas") or []   # MIG tiene que estar en esa
         r = reg.registrar(x["archivo"], doc, val)
-        filas.get(x["archivo"], {})["mig"] = {"estado": r.estado, "motivo": r.motivo}
+        filas.get(x["archivo"], {})["mig"] = {"estado": r.estado, "motivo": r.motivo, "pasos": list(r.pasos),
+                                              "paso": r.paso}
         conteo[r.estado] = conteo.get(r.estado, 0) + 1
         icono = {"registrada": "✓", "llenada": "✎", "omitida": "–"}.get(r.estado, "✗")
         corrida._anotar("%s MIG %s: %s — %s" % (icono, x["archivo"], r.estado, r.motivo))
+        if r.estado == "error":                                    # lo que hizo, paso a paso, hasta donde falló
+            for p in r.pasos:
+                corrida._anotar("      " + p)
         if r.estado == "registrada":
             registradas[clave] = {"archivo": x["archivo"], "fecha": _ahora()}
             _escribir_json(ruta_reg, registradas)                  # en cada una: si se corta, no se repite

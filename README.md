@@ -15,6 +15,8 @@ se ejecute solo a una hora. Puedes tener **varios reportes** guardados y ejecuta
   las facturas nuevas (y las registra en MIG si está marcado) sin abrir la ventana.
 * **Abre MIG y elige la compañía** (§32): si MIG está cerrado lo abre desde su acceso directo del Escritorio, elige la
   empresa de la factura en «COMPAÑIAS» y cierra el aviso «Comprobantes Fiscales».
+* **Dice en qué paso falló** (§32): si una factura no se registra en MIG, el motivo dice el paso («Paso 3 de 11 …») y
+  «Ver los pasos» enseña todo lo que hizo. Reconoce la pantalla «Login» de MIG y avisa si MIG corre como administrador.
 
 **Novedades de la 4.3** (detalles en §31)
 
@@ -2455,8 +2457,12 @@ sección lo dice.
     empresa, elige la de la factura. La contraseña se guarda **cifrada** en el Administrador de credenciales de Windows
     (servicio `BotWeb-Facturas`); nunca vuelve a la pantalla, ni a los pasos, ni a un archivo. Si MIG no lo deja
     entrar, **no lo vuelve a intentar** en esa tanda (para no bloquear el usuario): las demás facturas dicen lo mismo.
-    La pantalla de entrada se reconoce por su título (`ventana_login` del mapa) y por tener un campo de contraseña; los
-    navegadores no cuentan.
+    La pantalla de entrada se reconoce por su título (`ventana_login` del mapa: en MIG se llama «Login») y por pedir
+    contraseña: un campo marcado como contraseña (por UIA o por su estilo de Windows), el rótulo «Contraseña» con su
+    campo, o dos campos y el botón «Entrar» (sin rótulos que se lean: arriba el usuario, abajo la contraseña); los
+    navegadores no cuentan. Si MIG corre «como administrador» y Bot Web no, Windows no deja leer sus campos: el bot lo
+    dice (quitar «Ejecutar como administrador» del acceso directo de MIG, o abrir Bot Web también como administrador)
+    y no abre otro MIG.
   * **Abrir MIG**: si está cerrado, el bot abre el «Programa de MIG» de los ajustes o, si está vacío, el acceso directo
     del Escritorio que se llama MIG (o que apunta a un programa de MIG), aunque no esté puesto «Entrar solo». Sin
     usuario y contraseña guardados espera a que la persona entre. Después elige en la ventana **COMPAÑIAS** la
@@ -2466,6 +2472,11 @@ sección lo dice.
   * Se prueba contra un **simulador de MIG** (`instalador/MIG de prueba/programa/SimuladorMIG.cs`, se compila con el
     `csc.exe` que trae Windows) que imita sus pantallas y sus reglas. Es el mismo «MIG de prueba» que va en el paquete
     para probar en otra PC (ver abajo). Las pruebas están en `tests/test_v45_mig.py`.
+* **Pasos numerados**: registrar una factura en MIG son siempre los mismos 11 pasos (`mig.ETAPAS`: 1 ver si MIG está
+  abierto, 2 abrirlo, 3 entrar, 4 compañía y avisos, 5 Registro de créditos, 6 comprobar la empresa, 7 suplidor,
+  8 número/comprobante/NCF/fecha, 9 montos e ITBIS, 10 comprobar el cuadre, 11 salvar). Si falla, el motivo empieza
+  por «Paso N de 11 (…)»; en «Último análisis», «Ver los pasos» enseña lo que hizo, con ✓ y ✗ en el que falló, y en
+  el registro de la corrida (y en `registros/consola.log` si empezó sola) van los mismos pasos.
 * **Empezar sola a una hora** (panel «Analizar»): se marca «Empezar sola», la hora y los días, y «Guardar horario»
   crea la tarea de Windows `BotWeb\Facturas`, que ejecuta `bot.py --facturas`: lo mismo que el botón (lee lo nuevo y,
   con «Registrar en MIG al terminar», lo registra), sin ventana; lo que escribe va a `registros/consola.log` y el

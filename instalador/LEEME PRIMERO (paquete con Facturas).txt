@@ -43,6 +43,8 @@ En la PC con el MIG de verdad, al registrar:
   - Cierra el aviso «Comprobantes Fiscales» (números agotados) y lo anota en el resultado.
   - Las empresas tienen que estar escritas en «Nuestras empresas» con el mismo código que en MIG (01, 02…).
   Mientras registra no hay que tocar el ratón ni el teclado.
+  Si una factura no se registra, debajo dice en qué paso falló («Paso 3 de 11 …») y «Ver los pasos» enseña todo lo
+  que hizo el bot (✓ los que salieron bien, ✗ el que falló). Para avisar de un error, mandar captura de eso.
 
 Para que empiece sola a una hora: en «Facturas» → panel «Analizar» → «Empezar sola a una hora»: marcar «Empezar
 sola», poner la hora y los días y pulsar «Guardar horario». A esa hora lee las facturas nuevas y, si está marcado

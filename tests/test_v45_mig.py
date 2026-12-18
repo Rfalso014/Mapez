@@ -120,13 +120,14 @@ class TestSimulador(unittest.TestCase):
         self.log = os.path.join(self.tmp, "entradas.log")
 
     def abrir(self, empresas="91   EMPRESA DEMO SRL|92   SERVICIOS DEMO DEL CARIBE SA", clave="prueba123", companias="",
-              opaca=False, aviso=False):
+              opaca=False, aviso=False, como_mig=False):
         """Prepara el simulador como «Abrir MIG de prueba.cmd» (sin abrirlo: lo abre el bot, que entra solo).
         Con `companias`, la empresa se pide DESPUÉS de entrar (ventana COMPAÑIAS), como el MIG de verdad."""
         prog = os.path.join(self.tmp, "abrir.cmd")
         extra = 'set "SIM_MIG_COMPANIAS=%s"\r\n' % companias if companias else ""
         extra += 'set "SIM_MIG_COMPANIAS_OPACA=1"\r\n' if opaca else ""
         extra += 'set "SIM_MIG_AVISO_NCF=1"\r\n' if aviso else ""
+        extra += 'set "SIM_MIG_LOGIN_COMO_MIG=1"\r\n' if como_mig else ""
         with open(prog, "w") as f:
             f.write('@echo off\r\nset "SIM_MIG_DB=%s"\r\nset "SIM_MIG_INICIO=login"\r\nset "SIM_MIG_USUARIO=prueba"\r\n'
                     'set "SIM_MIG_CLAVE=prueba123"\r\nset "SIM_MIG_EMPRESAS=%s"\r\nset "SIM_MIG_LOGIN_LOG=%s"\r\n%s'
@@ -184,8 +185,13 @@ class TestSimulador(unittest.TestCase):
         res = self.registrar(r, suplidor_rnc="130500012")
         self.assertEqual(res.estado, "error")
         self.assertIn("no existe en MIG", res.motivo)
+        self.assertTrue(res.motivo.startswith("Paso 7 de 11 (Buscar el suplidor por su RNC): "), res.motivo)
+        self.assertEqual(res.paso, 7)
+        self.assertEqual([p for p in res.pasos if p.startswith("Paso ")], ["Paso %d de 11: %s" % (n, e) for n, e in
+                                                                          enumerate(mig.ETAPAS[:7], 1)])
         res = self.registrar(r, suplidor_rnc="401000032")
         self.assertEqual(res.estado, "error")
+        self.assertNotIn("Paso 2 de 11: Abrir MIG y esperar su pantalla de entrada", res.pasos, "ya estaba dentro: no lo abre")
         self.assertIn("no tiene cuenta contable", res.motivo)
         self.assertEqual(self.registradas(), [])
         self.assertEqual(self.registrar(r).estado, "registrada", "después de cancelar, la pantalla sirve para la siguiente")
@@ -211,8 +217,10 @@ class TestSimulador(unittest.TestCase):
         self.assertEqual(res.estado, "error")
         self.assertIn("no dejó entrar", res.motivo)
         self.assertNotIn("equivocada", res.motivo + " ".join(res.pasos))
+        self.assertTrue(res.motivo.startswith("Paso 3 de 11 (Entrar con usuario y contraseña): "), res.motivo)
         res = self.registrar(r)
         self.assertIn("No se vuelve a intentar", res.motivo)
+        self.assertTrue(res.motivo.startswith("Paso 3 de 11 "), "las demás dicen el mismo paso: " + res.motivo)
         self.assertEqual(len(self.entradas()), 1, "un solo intento: no bloquea el usuario")
         self.assertIn("ok=False", self.entradas()[0])
 
@@ -223,6 +231,17 @@ class TestSimulador(unittest.TestCase):
         self.assertEqual(res.estado, "llenada", res.motivo)
         self.assertEqual(self.registradas(), [])
         self.assertEqual(r._leer("numero"), "A-77", "queda en la pantalla para revisarla")
+
+    def test_entrada_como_la_de_mig(self):
+        """«Login», contraseña con «*» y botón «Entrar», como la pantalla de entrada del MIG de verdad."""
+        r = self.abrir(companias=self.COMPANIAS, aviso=True, como_mig=True)
+        res = self.registrar(r)
+        self.assertEqual(res.estado, "registrada", "\n".join([res.motivo] + res.pasos + self.entradas()))
+        self.assertIn("Entró a MIG con el usuario prueba", res.pasos)
+        self.assertEqual(res.paso, 11)
+        self.assertEqual([p for p in res.pasos if p.startswith("Paso ")], ["Paso %d de 11: %s" % (n, e) for n, e in
+                                                                          enumerate(mig.ETAPAS, 1)])
+        self.assertEqual(self.registradas()[0]["empresa"], "91   EMPRESA DEMO SRL")
 
     COMPANIAS = "91   EMPRESA DEMO SRL|92   SERVICIOS DEMO DEL CARIBE SA|105   OTRA DEMO SRL"
 

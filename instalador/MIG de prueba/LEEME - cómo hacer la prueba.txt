@@ -4,7 +4,7 @@
 Qué es
 ------
 «Abrir MIG de prueba» abre un programa que IMITA las pantallas de MIG 5.0 que usa el bot:
-  - INGRESO AL SISTEMA (usuario y contraseña)
+  - Login (usuario, contraseña y Entrar), como el MIG de verdad
   - COMPAÑIAS (la tabla de empresas y el botón ELEGIR), como el MIG de verdad
   - el aviso «Comprobantes Fiscales» (números de comprobantes agotados), que solo se cierra con la X
   - MENU PRINCIPAL → Cuentas por pagar → Transacciones → Registro de créditos («SCP- Creditos»)
